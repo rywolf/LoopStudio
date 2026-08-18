@@ -1,0 +1,2062 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>WOLFY — Projection Loop Studio</title>
+<style>
+  :root {
+    --bg: #07090f;
+    --panel: #0d1220;
+    --panel2: #111830;
+    --edge: #1d2a4a;
+    --txt: #dfe8ff;
+    --dim: #7787ad;
+    --cyan: #2de2ff;
+    --gold: #ffc93c;
+    --mag: #ff3cf0;
+    --ok: #3cff9e;
+    --err: #ff5c5c;
+    --radius: 14px;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+  html, body { height: 100%; }
+  body {
+    background:
+      radial-gradient(1200px 500px at 15% -10%, #10214d55, transparent),
+      radial-gradient(900px 500px at 90% 110%, #3c126055, transparent),
+      var(--bg);
+    color: var(--txt);
+    font-family: "Segoe UI", system-ui, sans-serif;
+    overflow: hidden;
+  }
+  .app { display: grid; grid-template-rows: auto 1fr; height: 100vh; }
+
+  /* ---------- header ---------- */
+  header {
+    display: flex; align-items: center; gap: 18px;
+    padding: 12px 22px; border-bottom: 1px solid var(--edge);
+    background: linear-gradient(180deg, #0d1424ee, #0a0f1cee);
+  }
+  .logo {
+    font-size: 22px; font-weight: 800; letter-spacing: 6px;
+    background: linear-gradient(90deg, var(--cyan), var(--gold));
+    -webkit-background-clip: text; background-clip: text; color: transparent;
+    user-select: none;
+  }
+  .logo small { display:block; font-size: 9px; letter-spacing: 4px; color: var(--dim); -webkit-text-fill-color: var(--dim); }
+  .spacer { flex: 1; }
+  .engine { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--dim);
+    padding: 6px 12px; border: 1px solid var(--edge); border-radius: 999px; background: var(--panel); }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: #444; transition: background .3s; }
+  .dot.on  { background: var(--ok); box-shadow: 0 0 8px var(--ok); }
+  .dot.off { background: var(--err); }
+  .engine b { color: var(--txt); font-weight: 600; }
+
+  /* NDI header monitors */
+  .ndimon { display: flex; align-items: center; gap: 8px; position: relative; }
+  .nditile { position: relative; width: 112px; height: 63px; border: 1px solid var(--edge);
+    border-radius: 8px; overflow: hidden; background: #000; }
+  .nditile img { width: 100%; height: 100%; object-fit: contain; display: block; }
+  .nditile span { position: absolute; left: 0; right: 0; bottom: 0; font-size: 9px; padding: 1px 5px;
+    background: #000a; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .nditile.stale { border-color: var(--err); }
+  .nditile.stale span { color: var(--err); }
+  .nditile b { position: absolute; top: 2px; right: 4px; font-size: 11px; color: var(--dim);
+    cursor: pointer; display: none; }
+  .nditile:hover b { display: block; }
+  .nditile b:hover { color: var(--err); }
+  .ndiadd { width: 40px; height: 63px; border: 1px dashed var(--edge); border-radius: 8px;
+    display: flex; align-items: center; justify-content: center; font-size: 13px; color: var(--dim);
+    cursor: pointer; }
+  .ndiadd:hover { color: var(--cyan); border-color: var(--cyan); }
+  .ndipick { position: absolute; top: 70px; right: 0; z-index: 60; background: var(--panel);
+    border: 1px solid var(--edge); border-radius: 10px; padding: 8px; min-width: 260px;
+    box-shadow: 0 8px 30px #000a; display: grid; gap: 4px; }
+  .ndipick div { padding: 7px 10px; font-size: 12px; color: var(--txt); border-radius: 6px; cursor: pointer; }
+  .ndipick div:hover { background: var(--panel2); color: var(--cyan); }
+  .ndipick .dim { color: var(--dim); cursor: default; }
+
+  /* ---------- layout ---------- */
+  .main { display: grid; grid-template-columns: 460px 1fr 300px; min-height: 0; }
+
+  /* ---------- sources column ---------- */
+  .srcwrap { display: grid; grid-template-rows: auto 1fr; min-height: 0; border-left: 1px solid var(--edge);
+    background: linear-gradient(180deg, #0b1020, var(--bg)); }
+  .srchead { display: flex; align-items: center; gap: 8px; padding: 14px 16px; }
+  .srchead h2 { font-size: 13px; letter-spacing: 3px; color: var(--dim); text-transform: uppercase; flex: 1; }
+  .srchead button { background: var(--panel); color: var(--dim); border: 1px solid var(--edge);
+    border-radius: 8px; padding: 6px 10px; font-size: 12px; cursor: pointer; }
+  .srchead button:hover { color: var(--cyan); border-color: var(--cyan); }
+  .srclist { overflow-y: auto; padding: 0 14px 30px; display: grid; gap: 12px; align-content: start; }
+  .srclist::-webkit-scrollbar { width: 8px; }
+  .srclist::-webkit-scrollbar-thumb { background: var(--edge); border-radius: 4px; }
+  .srccard { border: 1px solid var(--edge); border-radius: var(--radius); background: var(--panel); overflow: hidden; }
+  .srccard .mon { position: relative; aspect-ratio: 16/9; background: #000; }
+  .srccard .mon img { width: 100%; height: 100%; object-fit: contain; display: block; }
+  .srccard .mon .live { position: absolute; top: 6px; left: 8px; font-size: 9px; letter-spacing: 2px;
+    padding: 2px 6px; border-radius: 4px; background: #000a; color: var(--ok); }
+  .srccard.stale .mon .live { color: var(--err); }
+  .srccard.stale .mon .live::before { content: "NO SIGNAL · "; }
+  .srccard .mon .live::before { content: "LIVE · "; }
+  .srccard .kind { position: absolute; top: 6px; right: 8px; font-size: 9px; letter-spacing: 1px;
+    padding: 2px 6px; border-radius: 4px; background: #000a; color: var(--dim); }
+  .srccard .nm { padding: 8px 10px 4px; font-size: 12px; color: var(--txt);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .srccard .acts { display: flex; gap: 6px; padding: 4px 10px 10px; flex-wrap: wrap; }
+  .srccard .acts button { background: var(--panel2); border: 1px solid var(--edge); color: var(--txt);
+    border-radius: 8px; padding: 5px 9px; font-size: 11px; cursor: pointer; }
+  .srccard .acts button:hover { border-color: var(--cyan); color: var(--cyan); }
+  .srccard .acts button.rm:hover { border-color: var(--err); color: var(--err); }
+  .srcempty { color: var(--dim); font-size: 12px; border: 1px dashed var(--edge); border-radius: var(--radius);
+    padding: 20px 14px; text-align: center; line-height: 1.6; }
+  .srcadd { border: 1px solid var(--edge); border-radius: var(--radius); background: var(--panel); padding: 10px; display: grid; gap: 8px; }
+  .srcadd input, .srcadd select { width: 100%; background: var(--panel2); border: 1px solid var(--edge); color: var(--txt);
+    border-radius: 8px; padding: 7px 9px; font-size: 11px; }
+  .srcadd .row { display: flex; gap: 6px; }
+  .srcadd .row > * { flex: 1; min-width: 0; }
+  @media (max-width: 1500px) { .main { grid-template-columns: 460px 1fr 260px; } }
+  .controls { overflow-y: auto; padding: 18px 20px 170px; border-right: 1px solid var(--edge); }
+  .controls::-webkit-scrollbar, .gallery::-webkit-scrollbar { width: 8px; }
+  .controls::-webkit-scrollbar-thumb, .gallery::-webkit-scrollbar-thumb { background: var(--edge); border-radius: 4px; }
+
+  .sect { margin-bottom: 20px; }
+  .sect h3 { font-size: 11px; letter-spacing: 3px; text-transform: uppercase; color: var(--dim); margin-bottom: 10px; }
+
+  /* presets */
+  .presets { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+  .preset {
+    border: 1px solid var(--edge); border-radius: var(--radius);
+    background: var(--panel); padding: 10px 6px; text-align: center;
+    cursor: pointer; transition: all .15s; font-size: 11px; color: var(--dim);
+  }
+  .preset .ic { font-size: 22px; display: block; margin-bottom: 5px; filter: saturate(1.4); }
+  .preset:hover { border-color: var(--cyan); color: var(--txt); }
+  .preset.sel { border-color: var(--cyan); background: var(--panel2); color: var(--txt);
+    box-shadow: 0 0 14px #2de2ff33; }
+
+  /* palettes */
+  .palettes { display: flex; gap: 8px; flex-wrap: wrap; }
+  .pal { display: flex; border: 2px solid var(--edge); border-radius: 999px; overflow: hidden;
+    cursor: pointer; height: 34px; transition: all .15s; }
+  .pal div { width: 26px; height: 100%; }
+  .pal:hover { border-color: var(--dim); }
+  .pal.sel { border-color: var(--gold); box-shadow: 0 0 12px #ffc93c44; }
+  .pal { position: relative; }
+  .palx { position: absolute; top: -7px; right: -7px; width: 16px; height: 16px;
+    border-radius: 50%; background: var(--err); color: #fff; font-size: 10px;
+    display: none; align-items: center; justify-content: center; cursor: pointer; }
+  .pal:hover .palx { display: flex; }
+  .paladd { width: 44px; display: flex; align-items: center; justify-content: center;
+    color: var(--dim); font-size: 18px; background: var(--panel); }
+  .paladd:hover { color: var(--cyan); border-color: var(--cyan); }
+  .paledit { margin-top: 10px; border: 1px solid var(--edge); border-radius: var(--radius);
+    background: var(--panel); padding: 12px; display: grid; gap: 10px; }
+  .paledit .palrow { display: flex; gap: 8px; align-items: center; }
+  .paledit input[type=text] { flex: 1; background: var(--panel2); border: 1px solid var(--edge);
+    color: var(--txt); border-radius: 8px; padding: 8px 10px; font-size: 12px; min-width: 0; }
+  .paledit input[type=color] { width: 42px; height: 36px; border: 1px solid var(--edge);
+    border-radius: 8px; background: var(--panel2); padding: 2px; cursor: pointer; }
+
+  /* prompt */
+  textarea {
+    width: 100%; background: var(--panel); color: var(--txt);
+    border: 1px solid var(--edge); border-radius: var(--radius);
+    padding: 12px; font-size: 13px; font-family: inherit; resize: vertical; min-height: 84px;
+  }
+  textarea:focus, input:focus, select:focus { outline: none; border-color: var(--cyan); }
+
+  /* chips */
+  .chips { display: flex; gap: 8px; flex-wrap: wrap; }
+  .chip {
+    padding: 9px 14px; border: 1px solid var(--edge); border-radius: 999px;
+    background: var(--panel); font-size: 12px; color: var(--dim); cursor: pointer; transition: all .15s;
+  }
+  .chip:hover { color: var(--txt); border-color: var(--dim); }
+  .chip.sel { color: #071018; background: var(--cyan); border-color: var(--cyan); font-weight: 700; }
+
+  .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+
+  /* mode switch */
+  .modes { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .mode { border: 1px solid var(--edge); border-radius: var(--radius); background: var(--panel);
+    padding: 12px; cursor: pointer; transition: all .15s; }
+  .mode b { display: block; font-size: 13px; margin-bottom: 3px; }
+  .mode span { font-size: 11px; color: var(--dim); }
+  .mode.sel { border-color: var(--mag); background: var(--panel2); box-shadow: 0 0 14px #ff3cf022; }
+
+  /* source picker (extend mode) */
+  .sources { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px;
+    max-height: 230px; overflow-y: auto; margin-bottom: 10px; }
+  .sources::-webkit-scrollbar { width: 8px; }
+  .sources::-webkit-scrollbar-thumb { background: var(--edge); border-radius: 4px; }
+  .srcv { border: 2px solid var(--edge); border-radius: 10px; overflow: hidden;
+    cursor: pointer; position: relative; transition: all .15s; }
+  .srcv video { width: 100%; aspect-ratio: 16/9; object-fit: cover; display: block; background: #000; }
+  .srcv:hover { border-color: var(--dim); }
+  .srcv.sel { border-color: var(--mag); box-shadow: 0 0 12px #ff3cf044; }
+  .srcv span { position: absolute; bottom: 0; left: 0; right: 0; font-size: 9px;
+    padding: 2px 6px; background: #000a; color: var(--dim);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .srcbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .srcbar span { font-size: 11px; color: var(--dim); }
+
+  /* playlist */
+  .plist { display: grid; gap: 6px; }
+  .plrow { display: flex; align-items: center; gap: 8px;
+    border: 1px solid var(--edge); border-radius: 10px; background: var(--panel);
+    padding: 8px 10px; font-size: 12px; }
+  .plrow .nm { flex: 1; color: var(--txt); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .plrow .jump { cursor: pointer; }
+  .plrow .jump:hover { color: var(--cyan); text-decoration: underline; }
+  .plrow input { width: 52px; background: var(--panel2); border: 1px solid var(--edge);
+    color: var(--txt); border-radius: 6px; padding: 4px 6px; font-size: 12px; text-align: center; }
+  .plrow button { background: none; border: none; color: var(--dim); cursor: pointer;
+    font-size: 14px; padding: 2px 4px; }
+  .plrow button:hover { color: var(--cyan); }
+  .plempty { color: var(--dim); font-size: 12px; border: 1px dashed var(--edge);
+    border-radius: 10px; padding: 16px; text-align: center; }
+  .plrow.playing { border-color: var(--cyan); background: var(--panel2);
+    box-shadow: 0 0 12px #2de2ff33; }
+  .plrow.playing .nm { color: var(--cyan); }
+  .plrow.playing b { color: var(--cyan); }
+
+  /* sampling */
+  .samp label { font-size: 11px; color: var(--dim); display: block; margin-bottom: 4px; }
+  .samp select {
+    width: 100%; background: var(--panel2); border: 1px solid var(--edge); color: var(--txt);
+    border-radius: 8px; padding: 8px 10px; font-size: 12px;
+  }
+  .samp input[type=range] { width: 100%; accent-color: var(--cyan); }
+  .samp input[type=text] {
+    background: var(--panel2); border: 1px solid var(--edge); color: var(--txt);
+    border-radius: 8px; padding: 8px 10px; font-size: 13px; width: 100%;
+  }
+
+  /* advanced */
+  details { border: 1px solid var(--edge); border-radius: var(--radius); background: var(--panel); }
+  summary { padding: 11px 14px; font-size: 12px; color: var(--dim); cursor: pointer;
+    letter-spacing: 2px; text-transform: uppercase; user-select: none; }
+  .adv { padding: 4px 14px 14px; display: grid; gap: 12px; }
+  .adv label { font-size: 11px; color: var(--dim); display: block; margin-bottom: 4px; }
+  .adv input[type=number], .adv input[type=text] {
+    width: 100%; background: var(--panel2); border: 1px solid var(--edge); color: var(--txt);
+    border-radius: 8px; padding: 8px 10px; font-size: 13px;
+  }
+  .adv input[type=range] { width: 100%; accent-color: var(--cyan); }
+
+  /* launch — fixed to the bottom-left corner, clear of the options column */
+  .launchbar {
+    position: fixed; left: 16px; bottom: 16px; width: 428px; z-index: 40;
+    margin: 0; padding: 12px;
+    background: var(--panel);
+    border: 1px solid var(--edge); border-radius: var(--radius);
+    box-shadow: 0 8px 30px #000a;
+  }
+  .golive {
+    width: 100%; padding: 17px; font-size: 16px; font-weight: 800; letter-spacing: 3px;
+    color: #071018; border: none; border-radius: var(--radius); cursor: pointer;
+    background: linear-gradient(90deg, var(--cyan), var(--gold));
+    transition: filter .15s, transform .05s;
+  }
+  .golive:hover { filter: brightness(1.12); }
+  .golive:active { transform: scale(.985); }
+  .golive:disabled { filter: grayscale(1) brightness(.55); cursor: not-allowed; }
+
+  /* progress */
+  .job { margin-top: 12px; border: 1px solid var(--edge); border-radius: var(--radius);
+    background: var(--panel); padding: 12px 14px; display: none; }
+  .job.show { display: block; }
+  .job .stage { font-size: 12px; color: var(--cyan); letter-spacing: 1px; margin-bottom: 8px; }
+  .bar { height: 8px; border-radius: 4px; background: var(--panel2); overflow: hidden; }
+  .bar i { display: block; height: 100%; width: 0%;
+    background: linear-gradient(90deg, var(--cyan), var(--mag)); transition: width .3s; }
+
+  /* ---------- gallery ---------- */
+  .galwrap { display: grid; grid-template-rows: auto 1fr; min-height: 0; overflow: hidden; }
+  .galhead { display: flex; align-items: center; padding: 14px 22px; gap: 12px; }
+  .galhead h2 { font-size: 13px; letter-spacing: 3px; color: var(--dim); text-transform: uppercase; flex: 1; }
+  .galhead button { background: var(--panel); color: var(--dim); border: 1px solid var(--edge);
+    border-radius: 8px; padding: 7px 14px; font-size: 12px; cursor: pointer; }
+  .galhead button:hover { color: var(--txt); border-color: var(--dim); }
+  .gallery { overflow-y: auto; overflow-x: hidden; padding: 0 22px 30px; scrollbar-gutter: stable; }
+  .masonry { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-start; }
+  .card { flex: 0 1 auto; max-width: 100%; }
+  .card .meta { flex-wrap: wrap; }
+  .empty { width: 100%; }
+  .gallery::-webkit-scrollbar { width: 10px; }
+  .gallery::-webkit-scrollbar-track { background: var(--panel); border-radius: 5px; }
+  .gallery::-webkit-scrollbar-thumb { background: #2a3a63; border-radius: 5px; border: 2px solid var(--panel); }
+  .gallery::-webkit-scrollbar-thumb:hover { background: var(--cyan); }
+  .card { border: 1px solid var(--edge); border-radius: var(--radius); overflow: hidden;
+    background: var(--panel); }
+  .card video { height: 220px; width: auto; max-width: 100%; aspect-ratio: 16/9;
+    object-fit: contain; background: #000; display: block; margin: 0 auto; }
+  .card .meta { display: flex; align-items: center; padding: 9px 12px; gap: 8px; }
+  .card .meta span { font-size: 11px; color: var(--dim); flex: 1; overflow: hidden;
+    text-overflow: ellipsis; white-space: nowrap; }
+  .card .meta button {
+    background: var(--panel2); border: 1px solid var(--edge); color: var(--txt);
+    border-radius: 8px; padding: 6px 11px; font-size: 12px; cursor: pointer;
+  }
+  .card .meta button:hover { border-color: var(--cyan); color: var(--cyan); }
+  .empty { grid-column: 1/-1; text-align: center; color: var(--dim); padding: 80px 0; font-size: 13px; letter-spacing: 1px; }
+
+  .toast { position: fixed; bottom: 24px; right: 24px; background: var(--panel2);
+    border: 1px solid var(--err); color: var(--txt); border-radius: var(--radius);
+    padding: 13px 18px; font-size: 13px; max-width: 420px; display: none; z-index: 50; }
+  .toast.show { display: block; }
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <div class="logo">WOLFY<small>PROJECTION LOOP STUDIO</small></div>
+    <div class="spacer"></div>
+    <div class="ndimon" id="ndimon">
+      <div class="ndiadd" onclick="toggleNdiMonPicker()" title="add an NDI preview monitor">📡＋</div>
+      <div class="ndipick" id="ndipick" style="display:none"></div>
+    </div>
+    <div class="engine"><span class="dot" id="dotVideo"></span><b>3090 Ti</b>&nbsp;video · :8188</div>
+    <div class="engine"><span class="dot" id="dotImage"></span><b>A4000</b>&nbsp;stills · :8189</div>
+  </header>
+
+  <div class="main">
+    <!-- ============ CONTROLS ============ -->
+    <div class="controls">
+
+      <div class="sect">
+        <div class="modes" style="grid-template-columns:1fr 1fr 1fr">
+          <div class="mode sel" id="tabCreate" onclick="setMode('create')"><b>✦ Create</b><span>new loop</span></div>
+          <div class="mode" id="tabAnimate" onclick="setMode('animate')"><b>🖼 Animate</b><span>image→video</span></div>
+          <div class="mode" id="tabExtend" onclick="setMode('extend')"><b>⇢ Extend</b><span>continue</span></div>
+          <div class="mode" id="tabRestyle" onclick="setMode('restyle')"><b>🎬 Restyle</b><span>video→video</span></div>
+          <div class="mode" id="tabUpscale" onclick="setMode('upscale')"><b>⬆ Upscale</b><span>to HD/4K</span></div>
+          <div class="mode" id="tabShow" onclick="setMode('show')"><b>▦ Show</b><span>playlist</span></div>
+        </div>
+      </div>
+
+      <div class="sect" id="sectSource" style="display:none">
+        <h3>Source video</h3>
+        <div class="sources" id="sources"></div>
+        <div class="srcbar">
+          <div class="chip" onclick="document.getElementById('srcFile').click()">⬆ Upload video…</div>
+          <input type="file" id="srcFile" accept="video/mp4,video/webm" style="display:none">
+          <span id="srcInfo">no source selected</span>
+        </div>
+        <div class="chips" style="margin-top:10px" id="mergeBox">
+          <div class="chip sel" id="mergeChip" onclick="toggleMerge()" title="Off = save only the new extension clip">Merge with source</div>
+        </div>
+        <div style="margin-top:14px;border:1px solid var(--edge);border-radius:var(--radius);padding:12px;background:var(--panel)">
+          <h3>📡 Capture from live stream</h3>
+          <div class="srcbar" style="margin-bottom:8px">
+            <select id="capNdi" style="flex:1;background:var(--panel2);border:1px solid var(--edge);color:var(--txt);border-radius:8px;padding:7px;font-size:12px;min-width:0">
+              <option value="">NDI sources…</option>
+            </select>
+            <div class="chip" onclick="refreshNdi()" title="re-scan the network for NDI sources">↻ NDI</div>
+          </div>
+          <div class="srcbar" style="margin-bottom:8px">
+            <input type="text" id="ndiIps" spellcheck="false"
+                   placeholder="NDI sender IPs, comma-separated — for sources the scan can't find (other VLAN/subnet)"
+                   style="flex:1;background:var(--panel2);border:1px solid var(--edge);color:var(--txt);border-radius:8px;padding:7px 10px;font-size:11px;min-width:0">
+            <div class="chip" onclick="saveNdiIps()" title="save to the NDI runtime config, then re-scan">Save IPs</div>
+          </div>
+          <input type="text" id="capUrl" spellcheck="false"
+                 placeholder="rtsp:// · rtmp:// · srt:// URL · NDI source above · 'listen' = receive RTMP push · 'srt-listen' = receive SRT push"
+                 style="width:100%;background:var(--panel2);border:1px solid var(--edge);color:var(--txt);border-radius:8px;padding:8px 10px;font-size:12px">
+          <div class="chips" style="margin-top:8px" id="capDurs"></div>
+          <div class="chips" style="margin-top:8px">
+            <div class="chip sel" onclick="captureStream()">⏺ Capture</div>
+            <span id="capInfo" style="font-size:11px;color:var(--dim);align-self:center"></span>
+          </div>
+        </div>
+      </div>
+
+      <div class="sect" id="sectImg" style="display:none">
+        <h3>Image to animate</h3>
+        <div class="sources" id="imgSources"></div>
+        <div class="srcbar">
+          <div class="chip" onclick="document.getElementById('imgFile').click()">⬆ Upload image…</div>
+          <input type="file" id="imgFile" accept="image/png,image/jpeg,image/webp" style="display:none">
+          <span id="imgInfo">no image selected</span>
+        </div>
+      </div>
+
+      <div class="sect" id="sectV2V" style="display:none">
+        <h3>Restyle strength</h3>
+        <div class="chips" id="v2vStrength"></div>
+        <p style="font-size:11px;color:var(--dim);margin-top:10px">
+          The source video's motion and composition are kept; the prompt repaints the look.
+          <b style="color:var(--txt)">Subtle</b> shifts colors and texture, <b style="color:var(--txt)">Rebuild</b> keeps
+          only rough shapes and motion. Runs on <b style="color:var(--txt)">LTX-2.3</b>; output matches the source's
+          length and frame rate. Active LoRAs apply.
+        </p>
+      </div>
+
+      <div class="sect" id="sectUp" style="display:none">
+        <h3>Target resolution</h3>
+        <div class="chips" id="upTarget"></div>
+        <p style="font-size:11px;color:var(--dim);margin-top:10px">
+          RealESRGAN ×4 on the <b style="color:var(--txt)">A4000</b> — runs beside video renders, never blocks the 3090&nbsp;Ti.
+          Keeps the source's frame rate and audio. Result lands in the gallery as <b style="color:var(--txt)">hd…mp4</b>.
+          The same pipeline is saved as the “Video Upscale (Wolfy)” workflow in the ComfyUI graph UI.
+        </p>
+      </div>
+
+      <div class="sect" id="sectShow" style="display:none">
+        <h3>Playlist</h3>
+        <div class="plist" id="plist"></div>
+        <h3 style="margin-top:14px">Add clips <span style="text-transform:none;letter-spacing:0">— click to append</span></h3>
+        <div class="sources" id="showPicker"></div>
+        <p style="font-size:11px;color:var(--dim);margin:8px 0 14px">
+          Click a clip above to add it to the playlist (the <b style="color:var(--txt)">＋</b> on gallery cards works too).
+          Each entry holds for its own seconds, then crossfades to the next, forever.
+        </p>
+        <div class="row2">
+          <div><h3>Crossfade</h3><div class="chips" id="fades"></div></div>
+          <div><h3>New-item hold</h3><div class="chips" id="holds"></div></div>
+        </div>
+        <h3 style="margin-top:18px">Now playing</h3>
+        <div class="chips" id="showCtl">
+          <div class="chip" onclick="showCmd('prev')" title="previous clip">⏮ Prev</div>
+          <div class="chip" id="holdChip" onclick="showCmd('hold')" title="hold / resume auto-advance">⏸ Hold</div>
+          <div class="chip" onclick="showCmd('next')" title="next clip">⏭ Next</div>
+        </div>
+        <p id="showState" style="font-size:12px;color:var(--dim);margin-top:8px">
+          player not running — START SHOW to control it from here
+        </p>
+        <p style="font-size:11px;color:var(--dim);margin-top:8px">
+          The player window goes on the projector display (press <b>F</b> there for fullscreen);
+          these controls drive it remotely from this screen.
+        </p>
+      </div>
+
+      <div class="sect" id="sectModel">
+        <h3>Video model</h3>
+        <div class="chips" id="vmodels"></div>
+        <p id="modelHint" style="font-size:11px;color:var(--dim);margin-top:8px"></p>
+      </div>
+
+      <div class="sect" id="sectLoras">
+        <h3>LoRAs <span style="text-transform:none;letter-spacing:0">— stack as many as you like</span></h3>
+        <div class="plist" id="loraList"></div>
+        <div class="chips" style="margin-top:8px">
+          <div class="chip" onclick="addLora()">＋ Add LoRA</div>
+          <div class="chip" onclick="fetchLoraOptions(true)" title="Re-scan models/loras after dropping in new files">↻ Rescan</div>
+        </div>
+      </div>
+
+      <div class="sect" id="sectVibe">
+        <h3>Vibe</h3>
+        <div class="presets" id="presets"></div>
+      </div>
+
+      <div class="sect" id="sectPal">
+        <h3>Palette</h3>
+        <div class="palettes" id="palettes"></div>
+        <div id="paledit" class="paledit" style="display:none">
+          <div class="palrow">
+            <input type="text" id="palName" placeholder="palette name" maxlength="24">
+            <span id="palcols" style="display:flex;gap:6px"></span>
+            <button class="chip" onclick="palAddColor()" title="add a color (up to 5)">＋</button>
+            <button class="chip" onclick="palRemoveColor()" title="remove last color (min 1)">−</button>
+          </div>
+          <div class="palrow">
+            <input type="text" id="palPhrase" placeholder="how the prompt describes it" title="Auto-written from the colors — edit freely">
+            <button class="chip sel" onclick="savePalette()">Save</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="sect" id="sectPrompt">
+        <h3>Prompt</h3>
+        <textarea id="prompt" spellcheck="false"></textarea>
+      </div>
+
+      <div class="sect" id="sectSampling">
+        <h3>Sampling</h3>
+        <div class="samp">
+          <div class="row2">
+            <div>
+              <label>Sampler</label>
+              <select id="sampler"></select>
+            </div>
+            <div>
+              <label>Scheduler</label>
+              <select id="scheduler"></select>
+            </div>
+          </div>
+          <div class="row2" style="margin-top:10px">
+            <div>
+              <label>CFG: <b id="cfgVal">3.5</b></label>
+              <input type="range" id="cfg" min="1" max="8" step="0.5" value="3.5" oninput="cfgVal.textContent=this.value">
+            </div>
+            <div>
+              <label>Seed</label>
+              <div style="display:flex;gap:6px">
+                <input type="text" id="seed" placeholder="random" style="flex:1;min-width:0">
+                <div class="chip" onclick="document.getElementById('seed').value=''" title="blank = new random seed each run">🎲</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="sect" id="sectSurface">
+        <h3>Surface</h3>
+        <div class="chips" id="aspects"></div>
+      </div>
+
+      <div class="sect row2" id="sectRow">
+        <div>
+          <h3>Duration</h3>
+          <div class="chips" id="durs"></div>
+          <div class="chips" style="margin-top:8px" id="loopBox">
+            <div class="chip" id="loopChip" onclick="toggleLoop()"
+                 title="Crossfades the last second back into the first frame so playback cycles with no visible jump. Output ends up ~1s shorter.">⟲ Seamless loop</div>
+          </div>
+        </div>
+        <div id="pathBox">
+          <h3>Engine path</h3>
+          <div class="chips" id="paths"></div>
+        </div>
+      </div>
+
+      <div class="sect" id="sectTakes">
+        <h3>Takes <span style="text-transform:none;letter-spacing:0">— seed variations, queued back-to-back</span></h3>
+        <div class="chips" id="takes"></div>
+      </div>
+
+      <div class="sect">
+        <details>
+          <summary>Advanced</summary>
+          <div class="adv">
+            <div>
+              <label>Negative prompt</label>
+              <input type="text" id="negative" value="static image, no motion, blurry, low quality, watermark, text, logo, jitter, flicker, humans, people, faces">
+            </div>
+            <div>
+              <label>Steps: <b id="stepsVal">30</b></label>
+              <input type="range" id="steps" min="16" max="44" value="30" oninput="stepsVal.textContent=this.value">
+            </div>
+            <div>
+              <label style="display:flex;align-items:center;gap:8px;cursor:pointer">
+                <input type="checkbox" id="wanStaged" style="accent-color:var(--cyan)">
+                Wan two-stage high/low split — best quality, but re-patches the 14B model twice per render (much slower)
+              </label>
+              <label style="margin-top:6px">high→low switch step: <b id="wanSwitchVal">15</b></label>
+              <input type="range" id="wanSwitch" min="4" max="30" value="15" oninput="wanSwitchVal.textContent=this.value">
+            </div>
+          </div>
+        </details>
+      </div>
+
+      <div class="launchbar">
+        <button class="golive" id="go" onclick="go()">▶&nbsp;&nbsp;GENERATE LOOP</button>
+        <div class="job" id="job">
+          <div class="stage" id="stage">…</div>
+          <div class="bar"><i id="fill"></i></div>
+        </div>
+      </div>
+      <div class="launchbar" id="showDock" style="display:none">
+        <button class="golive" id="showBtn" onclick="toggleShow()">▦&nbsp;&nbsp;START SHOW</button>
+      </div>
+    </div>
+
+    <!-- ============ GALLERY ============ -->
+    <div class="galwrap">
+      <div class="galhead">
+        <h2>Loops</h2>
+        <span style="font-size:11px;color:var(--dim);letter-spacing:1px">⬆HD target</span>
+        <div class="chips" id="hdTarget"></div>
+        <button onclick="loadGallery()">↻ Refresh</button>
+      </div>
+      <div class="gallery" id="gallery">
+        <div class="masonry" id="galfill">
+          <div class="empty">No loops yet — dial in a vibe and hit GENERATE.</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ============ SOURCES ============ -->
+    <div class="srcwrap">
+      <div class="srchead">
+        <h2>Sources</h2>
+        <button onclick="toggleSrcAdd()" title="add a live source">＋ Add</button>
+      </div>
+      <div class="srclist" id="srclist"></div>
+    </div>
+  </div>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+/* ============================== config ============================== */
+const VIDEO = "http://127.0.0.1:8188";   // 3090 Ti — LTX-2.3
+const IMAGE = "http://127.0.0.1:8189";   // A4000  — Illustrious
+const CKPT_VIDEO = "ltx23_full.safetensors";
+const CKPT_TE    = "gemma_3_12B_it_fp4_mixed.safetensors";
+const CKPT_IMAGE = "illustriousXL10_v10.safetensors";
+const CLIENT = "wolfy-ui-" + Math.random().toString(36).slice(2);
+
+/* ============================== presets ============================= */
+const PRESETS = [
+  { ic:"🌌", name:"Aurora",   p:"abstract aurora borealis ribbons of light flowing and undulating slowly across a pure black background, {PAL}, silky smooth luminous waves, seamless ambient VJ loop, dark background, high contrast glow" },
+  { ic:"💧", name:"Ink",      p:"colored ink clouds blooming and swirling in dark water, {PAL}, billowing plumes unfurl in slow motion on a pure black background, elegant fluid dynamics, seamless ambient loop" },
+  { ic:"🔷", name:"Geometry", p:"sacred geometry mandala of thin glowing neon lines rotating slowly on a pure black background, {PAL}, intricate concentric patterns breathing and turning, crisp vector glow, seamless VJ loop" },
+  { ic:"✨", name:"Particles",p:"thousands of glowing dust particles and soft bokeh orbs drifting slowly upward through darkness, {PAL}, gentle depth of field, floating embers, pure black background, seamless ambient loop" },
+  { ic:"🌊", name:"Caustics", p:"underwater light caustics rippling across a dark surface, {PAL}, shimmering refracted light webs slowly dancing, pure black background, hypnotic seamless loop" },
+  { ic:"🕳️", name:"Tunnel",   p:"flying slowly through an endless tunnel of glowing neon wireframe rings on a pure black background, {PAL}, smooth constant forward motion, retro futuristic, seamless VJ loop" },
+  { ic:"🔥", name:"Plasma",   p:"slow undulating plasma waves and silky smoke tendrils curling on a pure black background, {PAL}, volumetric glow, mesmerizing organic motion, seamless ambient VJ loop" },
+  { ic:"🌠", name:"Warp",     p:"starfield warp streaks of light stretching past the camera in deep space, {PAL}, smooth constant motion, pure black background, seamless VJ loop" },
+];
+const PALETTES = [
+  { name:"Venue Blue/Gold", txt:"electric blue and warm golden amber tones", cols:["#1a5cff","#2de2ff","#ffc93c"] },
+  { name:"Cyan/Magenta",    txt:"vivid cyan and magenta neon tones",         cols:["#2de2ff","#b44cff","#ff3cf0"] },
+  { name:"Emerald",         txt:"emerald green and teal luminous tones",     cols:["#0fd85c","#3cffc8","#0a8f6a"] },
+  { name:"Fire",            txt:"deep red, orange and amber ember tones",    cols:["#ff3c3c","#ff8a2b","#ffc93c"] },
+  { name:"Violet",          txt:"deep violet, indigo and ultraviolet tones", cols:["#5a2bff","#9b4cff","#e04cff"] },
+  { name:"Ice White",       txt:"monochrome icy white and pale blue tones",  cols:["#ffffff","#cfe6ff","#7fb8ff"] },
+  { name:"Crimson/Teal",    txt:"rich crimson red and deep teal contrasting tones", cols:["#e01e4f","#0fb8a8","#083c46"] },
+  { name:"UV Blacklight",   txt:"ultraviolet blacklight glow, fluorescent purple and electric green tones", cols:["#7a1fff","#c92bff","#39ff6e"] },
+  { name:"Sunset Coral",    txt:"soft coral pink, peach and dusky rose sunset tones", cols:["#ff6f61","#ffb28a","#d94f8a"] },
+  { name:"Ocean Deep",      txt:"deep navy, sapphire and bioluminescent aqua tones", cols:["#06255c","#1a70d6","#41ffd4"] },
+  { name:"Royal",           txt:"regal purple and rich gold tones",          cols:["#5a1fa8","#9b4cff","#ffd24c"] },
+  { name:"Spectrum",        txt:"full rainbow spectrum of shifting iridescent hues", cols:["#ff3c3c","#3cff9e","#3c6bff"] },
+];
+let CUSTOM_PALS = [];
+try { CUSTOM_PALS = JSON.parse(localStorage.getItem("wolfy_palettes")) || []; } catch {}
+const allPals = () => PALETTES.concat(CUSTOM_PALS);
+function colorPhrase(hexes) {
+  const names = hexes.map(hex => {
+    const n = parseInt(hex.slice(1), 16), r = n >> 16, g = (n >> 8) & 255, b = n & 255;
+    const mx = Math.max(r,g,b), mn = Math.min(r,g,b), l = (mx+mn)/510, s = mx === mn ? 0 : (mx-mn)/(255-Math.abs(mx+mn-255));
+    if (s < 0.12) return l > 0.85 ? "white" : l > 0.55 ? "silver" : l > 0.25 ? "smoky gray" : "near-black";
+    let h = 0;
+    if (mx === r) h = ((g-b)/(mx-mn)*60+360)%360;
+    else if (mx === g) h = (b-r)/(mx-mn)*60+120;
+    else h = (r-g)/(mx-mn)*60+240;
+    const hue = h<15?"red":h<40?"orange":h<60?"amber":h<75?"yellow":h<100?"lime":h<150?"green":h<180?"teal":h<205?"cyan":h<245?"blue":h<275?"indigo":h<300?"violet":h<330?"magenta":h<350?"pink":"red";
+    const mod = l < 0.3 ? "deep " : l > 0.75 ? "pale " : s > 0.75 ? "vivid " : "";
+    return mod + hue;
+  });
+  return [...new Set(names)].join(", ").replace(/, ([^,]*)$/, " and $1") + " tones";
+}
+const ASPECTS = [
+  { name:"Wall 16:9",  w:1024, h:576 },
+  { name:"HD 720",     w:1280, h:704 },
+  { name:"Ultrawide",  w:1536, h:640 },
+  { name:"Square",     w:768,  h:768 },
+  { name:"Pillar ↑",   w:576,  h:1024 },
+];
+const DURS  = [ {name:"3 s", s:3}, {name:"5 s", s:5}, {name:"8 s", s:8},
+                {name:"15 s", s:15}, {name:"30 s", s:30}, {name:"60 s", s:60} ];
+const MODELS = [
+  { name:"LTX-2.3", wan:false, fps:24, segMax:193, steps:30, cfg:3.5, sampler:"euler", scheduler:"normal",
+    hint:"46GB audio-video model · 24fps · text-to-video and image-to-video" },
+  { name:"Wan 2.2 Hybrid", wan:true, fps:16, segMax:81, steps:20, cfg:4, sampler:"uni_pc", scheduler:"simple",
+    ckpt:"ratatoskrWAN21WAN22Hybrid_wan22HybridV10WIP.safetensors",
+    hint:"14B image-to-video model · 16fps · Create mode paints an Illustrious still first, then Wan animates it" },
+  { name:"LTX Q6 GGUF", gguf:true, fps:24, segMax:193, steps:30, cfg:3.5, sampler:"euler", scheduler:"normal",
+    hint:"Q6-quantized LTX-2.3 dev · same 22B architecture, audio included · ~18GB resident instead of swapping the 46GB checkpoint" },
+];
+/* (the older ltx219BAllYouNeedIs 19B GGUF blend is architecturally incompatible — 3840 vs 4096 dims — don't wire it) */
+/* LTX-family base model: full checkpoint or the GGUF variant, with the LoRA stack applied */
+function ltxBaseModel(g) {
+  if (MODELS[sel.vmodel].gguf) {
+    g["1G"] = { class_type:"UnetLoaderGGUF", inputs:{ unet_name:"LTX-2.3-dev-Q6_K.gguf" } };
+    return applyLoras(g, ["1G", 0]);
+  }
+  return applyLoras(g, ["1", 0]);
+}
+let SAMPLER_OPTS = ["euler","euler_ancestral","uni_pc","dpmpp_2m","dpmpp_2m_sde","res_multistep","lcm","ddim"];
+let SCHED_OPTS = ["normal","simple","karras","sgm_uniform","beta","exponential","linear_quadratic","kl_optimal"];
+function fillSelect(id, opts, want) {
+  const el = document.getElementById(id);
+  el.innerHTML = "";
+  opts.forEach(o => {
+    const op = document.createElement("option");
+    op.value = o; op.textContent = o; op.selected = o === want;
+    el.appendChild(op);
+  });
+}
+async function fetchSamplerOptions() {
+  try {
+    const d = (await (await fetch(VIDEO + "/object_info/KSampler")).json()).KSampler.input.required;
+    const s = d.sampler_name, c = d.scheduler;
+    SAMPLER_OPTS = Array.isArray(s[0]) ? s[0] : (s[1] && s[1].options) || SAMPLER_OPTS;
+    SCHED_OPTS  = Array.isArray(c[0]) ? c[0] : (c[1] && c[1].options) || SCHED_OPTS;
+  } catch {}
+  const M = MODELS[sel.vmodel];
+  fillSelect("sampler", SAMPLER_OPTS, M.sampler);
+  fillSelect("scheduler", SCHED_OPTS, M.scheduler);
+}
+function curSampler()   { return document.getElementById("sampler").value || MODELS[sel.vmodel].sampler; }
+function curScheduler() { return document.getElementById("scheduler").value || MODELS[sel.vmodel].scheduler; }
+function buildModels() {
+  const el = document.getElementById("vmodels");
+  el.innerHTML = "";
+  MODELS.forEach((m, i) => {
+    const c = document.createElement("div");
+    c.className = "chip" + (sel.vmodel === i ? " sel" : "");
+    c.textContent = m.name;
+    c.onclick = () => {
+      sel.vmodel = i;
+      document.getElementById("steps").value = m.steps;
+      document.getElementById("stepsVal").textContent = m.steps;
+      document.getElementById("cfg").value = m.cfg;
+      document.getElementById("cfgVal").textContent = m.cfg;
+      fillSelect("sampler", SAMPLER_OPTS, m.sampler);
+      fillSelect("scheduler", SCHED_OPTS, m.scheduler);
+      buildModels();
+    };
+    el.appendChild(c);
+  });
+  document.getElementById("modelHint").textContent = MODELS[sel.vmodel].hint;
+}
+
+/* ------------- stackable LoRAs ------------- */
+let LORAS = [];
+try { LORAS = JSON.parse(localStorage.getItem("wolfy_loras")) || []; } catch {}
+let LORA_OPTS = [];
+async function fetchLoraOptions(rerender) {
+  try {
+    const r = await fetch(VIDEO + "/object_info/LoraLoaderModelOnly");
+    const d = (await r.json()).LoraLoaderModelOnly.input.required.lora_name;
+    LORA_OPTS = Array.isArray(d[0]) ? d[0] : (d[1] && d[1].options) || [];
+  } catch { LORA_OPTS = []; }
+  if (rerender) buildLoraList();
+}
+function saveLoras() { localStorage.setItem("wolfy_loras", JSON.stringify(LORAS)); }
+function addLora() {
+  if (!LORA_OPTS.length) return toast("No LoRA files found — drop .safetensors into ComfyUI\\models\\loras, then hit ↻ Rescan.");
+  LORAS.push({ name: LORA_OPTS[0], strength: 1.0 });
+  saveLoras(); buildLoraList();
+}
+function buildLoraList() {
+  const box = document.getElementById("loraList");
+  if (!LORAS.length) {
+    box.innerHTML = '<div class="plempty">No LoRAs active — renders use the base model</div>';
+    return;
+  }
+  box.innerHTML = "";
+  LORAS.forEach((lo, i) => {
+    const r = document.createElement("div");
+    r.className = "plrow";
+    const selEl = document.createElement("select");
+    selEl.style.cssText = "flex:1;background:var(--panel2);border:1px solid var(--edge);color:var(--txt);border-radius:6px;padding:5px;font-size:11px;min-width:0";
+    LORA_OPTS.forEach(o => {
+      const op = document.createElement("option");
+      op.value = o; op.textContent = o; op.selected = o === lo.name;
+      selEl.appendChild(op);
+    });
+    if (!LORA_OPTS.includes(lo.name)) {
+      const op = document.createElement("option");
+      op.value = lo.name; op.textContent = lo.name + " (missing!)"; op.selected = true;
+      selEl.appendChild(op);
+    }
+    selEl.onchange = () => { lo.name = selEl.value; saveLoras(); };
+    const st = document.createElement("input");
+    st.type = "number"; st.min = -2; st.max = 2; st.step = 0.05; st.value = lo.strength;
+    st.title = "strength";
+    st.onchange = () => { lo.strength = +st.value || 1; saveLoras(); };
+    const rm = document.createElement("button");
+    rm.textContent = "✕"; rm.title = "remove";
+    rm.onclick = () => { LORAS.splice(i, 1); saveLoras(); buildLoraList(); };
+    r.appendChild(selEl); r.appendChild(st); r.appendChild(rm);
+    box.appendChild(r);
+  });
+}
+/* chain the active LoRAs onto a MODEL output; returns the final model ref */
+function applyLoras(g, ref) {
+  LORAS.forEach((lo, i) => {
+    g["LORA" + i] = { class_type:"LoraLoaderModelOnly",
+      inputs:{ model: ref, lora_name: lo.name, strength_model: lo.strength } };
+    ref = ["LORA" + i, 0];
+  });
+  return ref;
+}
+/* Wan 2.2 staging: "high noise" LoRAs apply to the early steps, "low noise" to the late steps,
+   anything else to both. Detected from the filename or a high/ low/ subfolder. */
+function loraStage(name) {
+  if (/high[\s_-]?noise|(^|[\\/])high[\\/]/i.test(name)) return "high";
+  if (/low[\s_-]?noise|(^|[\\/])low[\\/]/i.test(name)) return "low";
+  return "both";
+}
+function applyLorasStaged(g, ref, stage, prefix) {
+  LORAS.forEach((lo, i) => {
+    const s = loraStage(lo.name);
+    if (s !== "both" && s !== stage) return;
+    g[prefix + i] = { class_type:"LoraLoaderModelOnly",
+      inputs:{ model: ref, lora_name: lo.name, strength_model: lo.strength } };
+    ref = [prefix + i, 0];
+  });
+  return ref;
+}
+/* single-pass wan: stack everything on one model; halve high/low pair strengths since both apply together */
+function applyLorasSinglePass(g, ref) {
+  LORAS.forEach((lo, i) => {
+    const s = loraStage(lo.name);
+    const strength = s === "both" ? lo.strength : lo.strength * 0.5;
+    g["LORAS" + i] = { class_type:"LoraLoaderModelOnly",
+      inputs:{ model: ref, lora_name: lo.name, strength_model: strength } };
+    ref = ["LORAS" + i, 0];
+  });
+  return ref;
+}
+const PATHS = [
+  { name:"Direct",  d:"LTX text→video on 3090 Ti" },
+  { name:"Styled",  d:"Illustrious still on A4000 → LTX animate" },
+];
+
+let sel = { preset:0, pal:0, aspect:0, dur:1, path:0, vmodel:0 };
+let mode = "create";
+let src = null;          // { name, url, file?, w, h }
+let merge = true;
+const UPLOADS = [];      // user-uploaded local videos this session
+
+function setMode(m) {
+  mode = m;
+  const show = (id, on) => document.getElementById(id).style.display = on ? "" : "none";
+  ["tabCreate","tabAnimate","tabExtend","tabRestyle","tabUpscale","tabShow"].forEach(t =>
+    document.getElementById(t).className = "mode" + (t.toLowerCase() === "tab" + m ? " sel" : ""));
+  const editing = m === "create" || m === "extend" || m === "animate";
+  const prompty = editing || m === "restyle";
+  show("sectShow",    m === "show");
+  show("sectSource",  m === "extend" || m === "upscale" || m === "restyle");
+  show("sectImg",     m === "animate");
+  show("sectModel",   editing);
+  show("sectLoras",   prompty);
+  show("mergeBox",    m === "extend");
+  show("sectV2V",     m === "restyle");
+  show("sectUp",      m === "upscale");
+  show("sectVibe",    prompty);
+  show("sectPal",     prompty);
+  show("sectPrompt",  prompty);
+  show("sectSampling", prompty);
+  show("sectSurface", m === "create");
+  show("sectRow",     editing);
+  show("pathBox",     m === "create");
+  show("loopBox",     m === "create" || m === "animate");
+  show("sectTakes",   m === "create");
+  document.querySelector(".launchbar").style.display = m === "show" ? "none" : "";
+  show("showDock", m === "show");
+  document.querySelector("details").parentElement.style.display = prompty ? "" : "none";
+  document.getElementById("go").innerHTML =
+    m === "extend" ? "⇢&nbsp;&nbsp;EXTEND VIDEO" :
+    m === "upscale" ? "⬆&nbsp;&nbsp;UPSCALE VIDEO" :
+    m === "animate" ? "🖼&nbsp;&nbsp;ANIMATE IMAGE" :
+    m === "restyle" ? "🎬&nbsp;&nbsp;RESTYLE VIDEO" : "▶&nbsp;&nbsp;GENERATE LOOP";
+  document.getElementById("prompt").placeholder =
+    m === "extend" ? "describe the motion that continues from here…" :
+    m === "animate" ? "describe what moves in the image and how…" :
+    m === "restyle" ? "describe the new look — the motion stays, the style changes…" : "";
+  if (m === "extend" || m === "upscale" || m === "restyle") {
+    loadSources();
+    chips("capDurs", CAPDURS, "capdur", d => d.name);
+    if (!document.getElementById("capNdi").options.length || document.getElementById("capNdi").options.length <= 1) refreshNdi();
+  }
+  if (m === "animate") loadImages();
+  if (m === "restyle") chips("v2vStrength", V2V, "v2v", v => v.name);
+  if (m === "upscale") chips("upTarget", HDT, "hd", t => t.name);
+  if (m === "show") { renderPlaylist(); loadShowPicker(); }
+}
+const V2V = [ {name:"Subtle", d:0.35}, {name:"Medium", d:0.55}, {name:"Strong", d:0.75}, {name:"Rebuild", d:0.9} ];
+sel.v2v = 1;
+
+/* ------------- animate mode: image sources ------------- */
+let imgSrc = null;
+const IMG_UPLOADS = [];
+function pickImage(entry) {
+  imgSrc = { ...entry, w: 0, h: 0 };
+  document.querySelectorAll("#imgSources .srcv").forEach(el =>
+    el.className = "srcv" + (el.dataset.url === entry.url ? " sel" : ""));
+  const info = document.getElementById("imgInfo");
+  info.textContent = "reading dimensions…";
+  const im = new Image();
+  im.onload = () => {
+    imgSrc.w = im.naturalWidth; imgSrc.h = im.naturalHeight;
+    const { W, H } = snap32(imgSrc.w, imgSrc.h);
+    info.textContent = `${entry.name} · ${imgSrc.w}×${imgSrc.h} → animates at ${W}×${H}`;
+  };
+  im.onerror = () => { info.textContent = entry.name + " · could not read image"; };
+  im.src = entry.url;
+}
+async function loadImages(preselectUrl) {
+  const box = document.getElementById("imgSources");
+  let files = [];
+  try {
+    const r = await fetch(LOOPS_DIR, { cache: "no-store" });
+    if (r.ok) files = [...(await r.text()).matchAll(/href="([^"]+\.(?:png|jpe?g|webp))"/gi)].map(x => decodeURIComponent(x[1]));
+  } catch {}
+  const entries = files.reverse().map(f => ({ name: f, url: LOOPS_DIR + encodeURIComponent(f) })).concat(IMG_UPLOADS);
+  box.innerHTML = entries.length ? "" : '<div style="grid-column:1/-1;color:var(--dim);font-size:11px">No stills in the gallery folder yet — upload an image, or make stills with the Styled path.</div>';
+  entries.forEach(e => {
+    const d = document.createElement("div");
+    d.className = "srcv" + (imgSrc && imgSrc.url === e.url ? " sel" : "");
+    d.dataset.url = e.url;
+    d.innerHTML = `<img src="${e.url}" style="width:100%;aspect-ratio:16/9;object-fit:cover;display:block;background:#000"><span>${e.name}</span>`;
+    d.onclick = () => pickImage(e);
+    box.appendChild(d);
+  });
+  if (preselectUrl) {
+    const hit = entries.find(e => e.url === preselectUrl);
+    if (hit) pickImage(hit);
+  }
+}
+document.getElementById("imgFile").addEventListener("change", ev => {
+  const f = ev.target.files[0];
+  if (!f) return;
+  const entry = { name: f.name, url: URL.createObjectURL(f), file: f };
+  IMG_UPLOADS.push(entry);
+  loadImages(entry.url);
+});
+async function goAnimate() {
+  const btn = document.getElementById("go");
+  const job = document.getElementById("job");
+  const prompt = document.getElementById("prompt").value.trim();
+  if (!prompt) return toast("Write a motion prompt first.");
+  if (!imgSrc) return toast("Pick an image first.");
+  if (!imgSrc.w) return toast("Still reading image dimensions — try again in a second.");
+  const M = MODELS[sel.vmodel];
+  const negative = document.getElementById("negative").value;
+  const { W, H } = snap32(imgSrc.w, imgSrc.h);
+  const frames = DURS[sel.dur].s * M.fps + 1;
+  const steps = +document.getElementById("steps").value;
+  const cfg = +document.getElementById("cfg").value;
+  const seed = seedVal();
+
+  btn.disabled = true; job.className = "job show";
+  document.getElementById("fill").style.width = "0%";
+  let ws = null;
+  try {
+    if (!await ping(VIDEO, "dotVideo")) throw new Error("3090 Ti engine (:8188) is offline — start it with run_dual_gpu.bat");
+    curStage = "uploading image";
+    stageTxt(curStage);
+    const blob = imgSrc.file || await (await fetch(imgSrc.url)).blob();
+    const fd = new FormData();
+    fd.append("image", new File([blob], "wolfy_img_" + Date.now() + ".png", { type: blob.type || "image/png" }));
+    fd.append("type", "input");
+    const up = await fetch(VIDEO + "/upload/image", { method: "POST", body: fd });
+    if (!up.ok) throw new Error("image upload failed");
+    const imageName = (await up.json()).name;
+    ws = trackProgress(VIDEO);
+    await renderChain({ prompt, negative, w: W, h: H, totalFrames: frames, steps, cfg, seed, imageName, tag: "", loop: loopWrap, M });
+    stageTxt("done ✔");
+    document.getElementById("fill").style.width = "100%";
+    loadGallery();
+  } catch (e) {
+    toast("⚠ " + e.message);
+    stageTxt("failed");
+  } finally {
+    ws && ws.close();
+    btn.disabled = false;
+    setTimeout(() => { job.className = "job"; }, 4000);
+  }
+}
+
+/* ------------- playlist / show mode ------------- */
+let PL = { items: [], fade: 1.5 };
+try { PL = JSON.parse(localStorage.getItem("wolfy_playlist")) || PL; } catch {}
+const FADES = [ {name:"cut", v:0}, {name:"1 s", v:1}, {name:"1.5 s", v:1.5}, {name:"3 s", v:3} ];
+const HOLDS = [ {name:"10 s", v:10}, {name:"20 s", v:20}, {name:"30 s", v:30}, {name:"60 s", v:60} ];
+sel.fade = 2; sel.hold = 1;
+function savePL() { localStorage.setItem("wolfy_playlist", JSON.stringify(PL)); }
+function addToPlaylist(name, url) {
+  PL.items.push({ name, url, hold: HOLDS[sel.hold].v });
+  savePL();
+  if (mode === "show") renderPlaylist(); else toast("＋ added to playlist: " + name);
+}
+function renderPlaylist() {
+  chips("fades", FADES, "fade", f => f.name);
+  chips("holds", HOLDS, "hold", h => h.name);
+  PL.fade = FADES[sel.fade].v;
+  const box = document.getElementById("plist");
+  if (!PL.items.length) { box.innerHTML = '<div class="plempty">Playlist is empty</div>'; return; }
+  box.innerHTML = "";
+  PL.items.forEach((it, i) => {
+    const r = document.createElement("div");
+    r.className = "plrow";
+    r.innerHTML = `
+      <b style="color:var(--dim)" class="jump" title="jump to this clip on the wall">${i+1}</b><span class="nm jump" title="jump to this clip on the wall">${it.name}</span>
+      <input type="number" min="3" value="${it.hold}" title="hold seconds"> s
+      <button title="move up">▲</button><button title="move down">▼</button><button title="remove">✕</button>`;
+    const [up, dn, rm] = r.querySelectorAll("button");
+    r.querySelectorAll(".jump").forEach(el => el.onclick = () => showCmd("goto:" + i));
+    r.querySelector("input").onchange = e => { it.hold = Math.max(3, +e.target.value || 20); savePL(); };
+    up.onclick = () => { if (i>0) { PL.items.splice(i-1,0,PL.items.splice(i,1)[0]); savePL(); renderPlaylist(); } };
+    dn.onclick = () => { if (i<PL.items.length-1) { PL.items.splice(i+1,0,PL.items.splice(i,1)[0]); savePL(); renderPlaylist(); } };
+    rm.onclick = () => { PL.items.splice(i,1); savePL(); renderPlaylist(); };
+    box.appendChild(r);
+  });
+  if (lastShownIdx >= 0) markPlaying(lastShownIdx);
+}
+async function loadShowPicker() {
+  const box = document.getElementById("showPicker");
+  let files = [];
+  try {
+    const r = await fetch(LOOPS_DIR, { cache: "no-store" });
+    if (r.ok) files = [...(await r.text()).matchAll(/href="([^"]+\.mp4)"/g)].map(m => decodeURIComponent(m[1]));
+  } catch {}
+  box.innerHTML = files.length ? "" : '<div style="grid-column:1/-1;color:var(--dim);font-size:11px">No clips yet — generate some first.</div>';
+  files.reverse().forEach(f => {
+    const url = LOOPS_DIR + encodeURIComponent(f);
+    const d = document.createElement("div");
+    d.className = "srcv";
+    d.title = "add to playlist";
+    d.innerHTML = `<video src="${url}#t=0.001" muted loop playsinline preload="metadata"
+                     onmouseover="this.play()" onmouseout="this.pause()"></video><span>${f}</span>`;
+    d.onclick = () => {
+      addToPlaylist(f, url);
+      d.style.borderColor = "var(--ok)";
+      setTimeout(() => d.style.borderColor = "", 600);
+    };
+    box.appendChild(d);
+  });
+}
+function startShow() {
+  if (!PL.items.length) return toast("Playlist is empty — add loops from the gallery first.");
+  PL.fade = FADES[sel.fade].v;
+  savePL();
+  try { localStorage.removeItem("wolfy_show_state"); } catch {}
+  stopIssuedAt = 0;
+  window.open("show.html?v=" + Date.now(), "wolfyshow", "width=960,height=540");
+  document.getElementById("showBtn").innerHTML = "■&nbsp;&nbsp;STOP SHOW";
+}
+function stopShow() {
+  try { localStorage.setItem("wolfy_show_cmd", JSON.stringify({ cmd: "stop", t: Date.now() })); } catch {}
+  stopIssuedAt = Date.now();
+  showSeenAt = 0;
+  document.getElementById("showBtn").innerHTML = "▦&nbsp;&nbsp;START SHOW";
+  document.getElementById("showState").textContent = "show stopped";
+  markPlaying(-1);
+}
+function toggleShow() {
+  if (showSeenAt && Date.now() - showSeenAt < 6000) stopShow();
+  else startShow();
+}
+let lastShownIdx = -1;
+function markPlaying(i) {
+  lastShownIdx = i;
+  document.querySelectorAll("#plist .plrow").forEach((r, j) => r.classList.toggle("playing", j === i));
+}
+/* remote transport — talks to the player window via localStorage (polling + storage events) */
+let showSeenAt = 0;
+function showCmd(c) {
+  try { localStorage.setItem("wolfy_show_cmd", JSON.stringify({ cmd: c, t: Date.now() })); } catch {}
+  if (Date.now() - showSeenAt > 6000)
+    toast("No player responding — press START SHOW (or close an old player window and start again).");
+  setTimeout(pollShowState, 400);
+}
+let stopIssuedAt = 0;
+function pollShowState() {
+  let d = null;
+  try { d = JSON.parse(localStorage.getItem("wolfy_show_state") || "null"); } catch {}
+  const st = document.getElementById("showState");
+  if (d && d.stopped) {
+    if (showSeenAt) {
+      showSeenAt = 0;
+      st.textContent = "show stopped";
+      document.getElementById("showBtn").innerHTML = "▦&nbsp;&nbsp;START SHOW";
+      markPlaying(-1);
+    }
+    return;
+  }
+  if (Date.now() - stopIssuedAt < 4000) return;   // ignore trailing heartbeats right after a stop
+  if (d && d.t && Date.now() - d.t < 6000) {
+    showSeenAt = d.t;
+    st.innerHTML = (d.held ? '<b style="color:var(--gold)">HELD</b> · ' : "") +
+      `clip <b style="color:var(--txt)">${d.idx + 1}/${d.total}</b> · ${d.name}`;
+    document.getElementById("holdChip").textContent = d.held ? "▶ Resume" : "⏸ Hold";
+    document.getElementById("showBtn").innerHTML = "■&nbsp;&nbsp;STOP SHOW";
+    if (d.idx !== lastShownIdx) markPlaying(d.idx);
+  } else if (showSeenAt) {
+    st.innerHTML = 'player closed or not responding — press <b style="color:var(--txt)">START SHOW</b>';
+    showSeenAt = 0;
+    document.getElementById("showBtn").innerHTML = "▦&nbsp;&nbsp;START SHOW";
+    markPlaying(-1);
+  }
+}
+addEventListener("storage", e => { if (e.key === "wolfy_show_state") pollShowState(); });
+setInterval(pollShowState, 2000);
+function toggleMerge() {
+  merge = !merge;
+  document.getElementById("mergeChip").className = "chip" + (merge ? " sel" : "");
+}
+let loopWrap = false;
+function toggleLoop() {
+  loopWrap = !loopWrap;
+  document.getElementById("loopChip").className = "chip" + (loopWrap ? " sel" : "");
+}
+/* crossfade the last K frames over the first K so the video cycles seamlessly */
+function addLoopWrap(g, srcRef, N, K = 24) {
+  if (N < 2 * K + 1) K = Math.max(6, Math.floor((N - 1) / 3));
+  g["L_mid"] = { class_type:"ImageFromBatch", inputs:{ image: srcRef, batch_index: K, length: N - 2 * K } };
+  let acc = null;
+  for (let j = 0; j < K; j++) {
+    g["Lh" + j] = { class_type:"ImageFromBatch", inputs:{ image: srcRef, batch_index: j, length: 1 } };
+    g["Lt" + j] = { class_type:"ImageFromBatch", inputs:{ image: srcRef, batch_index: N - K + j, length: 1 } };
+    g["Lb" + j] = { class_type:"ImageBlend", inputs:{ image1:["Lt" + j, 0], image2:["Lh" + j, 0],
+                    blend_factor: Math.round(((j + 1) / (K + 1)) * 100) / 100, blend_mode:"normal" } };
+    if (acc === null) acc = "Lb0";
+    else { g["La" + j] = { class_type:"ImageBatch", inputs:{ image1:[acc, 0], image2:["Lb" + j, 0] } }; acc = "La" + j; }
+  }
+  g["L_out"] = { class_type:"ImageBatch", inputs:{ image1:[acc, 0], image2:["L_mid", 0] } };
+  return ["L_out", 0];
+}
+function snap32(w, h) {
+  const cap = 1536, s = Math.min(1, cap / Math.max(w, h));
+  return { W: Math.max(256, Math.round(w * s / 32) * 32),
+           H: Math.max(256, Math.round(h * s / 32) * 32) };
+}
+function pickSource(entry) {
+  src = { ...entry, w: 0, h: 0 };
+  document.querySelectorAll(".srcv").forEach(el =>
+    el.className = "srcv" + (el.dataset.url === entry.url ? " sel" : ""));
+  const info = document.getElementById("srcInfo");
+  info.textContent = "reading dimensions…";
+  const v = document.createElement("video");
+  v.preload = "metadata";
+  v.onloadedmetadata = () => {
+    src.w = v.videoWidth; src.h = v.videoHeight;
+    if (mode === "upscale") {
+      info.textContent = `${entry.name} · ${src.w}×${src.h} → upscales to ${HDT[sel.hd].name}`;
+    } else {
+      const { W, H } = snap32(src.w, src.h);
+      const verb = mode === "restyle" ? "restyles" : "extends";
+      info.textContent = `${entry.name} · ${src.w}×${src.h} → ${verb} at ${W}×${H}`;
+    }
+  };
+  v.onerror = () => { info.textContent = entry.name + " · could not read metadata"; };
+  v.src = entry.url;
+}
+async function loadSources(preselectUrl) {
+  const box = document.getElementById("sources");
+  let files = [];
+  try {
+    const r = await fetch(LOOPS_DIR, { cache: "no-store" });
+    if (r.ok) files = [...(await r.text()).matchAll(/href="([^"]+\.mp4)"/g)].map(m => decodeURIComponent(m[1]));
+  } catch {}
+  const entries = files.reverse().map(f => ({ name: f, url: LOOPS_DIR + encodeURIComponent(f) })).concat(UPLOADS);
+  box.innerHTML = entries.length ? "" : '<div style="grid-column:1/-1;color:var(--dim);font-size:11px">No videos yet — generate a loop first or upload one.</div>';
+  entries.forEach(e => {
+    const d = document.createElement("div");
+    d.className = "srcv" + (src && src.url === e.url ? " sel" : "");
+    d.dataset.url = e.url;
+    d.innerHTML = `<video src="${e.url}" muted loop playsinline onmouseover="this.play()" onmouseout="this.pause()"></video><span>${e.name}</span>`;
+    d.onclick = () => pickSource(e);
+    box.appendChild(d);
+  });
+  if (preselectUrl) {
+    const hit = entries.find(e => e.url === preselectUrl);
+    if (hit) pickSource(hit);
+  }
+}
+document.getElementById("srcFile").addEventListener("change", ev => {
+  const f = ev.target.files[0];
+  if (!f) return;
+  const entry = { name: f.name, url: URL.createObjectURL(f), file: f };
+  UPLOADS.push(entry);
+  loadSources(entry.url);
+});
+function extendFrom(url) {
+  setMode("extend");
+  loadSources(url);
+}
+
+/* ------------- live stream capture ------------- */
+const CAPDURS = [ {name:"3 s", v:3}, {name:"5 s", v:5}, {name:"10 s", v:10}, {name:"20 s", v:20} ];
+sel.capdur = 1;
+async function refreshNdi() {
+  const el = document.getElementById("capNdi");
+  el.innerHTML = '<option value="">scanning…</option>';
+  try {
+    const j = await (await fetch("/api/ndi_sources")).json();
+    el.innerHTML = '<option value="">NDI sources…</option>';
+    (j.sources || []).forEach(s => {
+      const o = document.createElement("option");
+      o.value = s; o.textContent = s;
+      el.appendChild(o);
+    });
+    if (!(j.sources || []).length) el.firstChild.textContent = "no NDI sources found";
+  } catch { el.innerHTML = '<option value="">NDI scan failed</option>'; }
+}
+document.getElementById("capNdi").addEventListener("change", ev => {
+  if (ev.target.value) document.getElementById("capUrl").value = "ndi:" + ev.target.value;
+});
+async function loadNdiIps() {
+  try { document.getElementById("ndiIps").value = (await (await fetch("/api/ndi_ips")).json()).ips || ""; } catch {}
+}
+async function saveNdiIps() {
+  try {
+    const r = await fetch("/api/ndi_ips", { method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ips: document.getElementById("ndiIps").value.trim() }) });
+    const j = await r.json();
+    if (j.error) return toast("⚠ " + j.error);
+    toast("NDI IPs saved — re-scanning…");
+    refreshNdi();
+  } catch (e) { toast("⚠ " + e.message); }
+}
+loadNdiIps();
+async function captureStream() {
+  const url = document.getElementById("capUrl").value.trim();
+  const info = document.getElementById("capInfo");
+  if (!url) return toast("Enter a stream URL or pick an NDI source first.");
+  const secs = CAPDURS[sel.capdur].v;
+  info.textContent = url.toLowerCase() === "listen"
+    ? `listening on rtmp://<this pc>:1935/live/wolfy — push now (${secs}s)…`
+    : `capturing ${secs}s…`;
+  try {
+    const r = await fetch("/api/capture", { method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ url, seconds: secs }) });
+    const j = await r.json();
+    if (j.error) { info.textContent = ""; return toast("⚠ capture: " + j.error); }
+    info.textContent = "saved " + j.filename;
+    loadGallery();
+    loadSources(LOOPS_DIR + encodeURIComponent(j.filename));
+  } catch (e) {
+    info.textContent = "";
+    toast("⚠ capture failed: " + e.message);
+  }
+}
+
+/* ============================== ui build ============================ */
+function chips(elId, items, key, label) {
+  const el = document.getElementById(elId);
+  el.innerHTML = "";
+  items.forEach((it, i) => {
+    const c = document.createElement("div");
+    c.className = "chip" + (sel[key] === i ? " sel" : "");
+    c.textContent = label(it);
+    c.title = it.d || "";
+    c.onclick = () => { sel[key] = i; chips(elId, items, key, label); };
+    el.appendChild(c);
+  });
+}
+function buildPresets() {
+  const el = document.getElementById("presets");
+  el.innerHTML = "";
+  PRESETS.forEach((p, i) => {
+    const d = document.createElement("div");
+    d.className = "preset" + (sel.preset === i ? " sel" : "");
+    d.innerHTML = `<span class="ic">${p.ic}</span>${p.name}`;
+    d.onclick = () => { sel.preset = i; buildPresets(); applyPrompt(); };
+    el.appendChild(d);
+  });
+}
+function buildPalettes() {
+  const el = document.getElementById("palettes");
+  el.innerHTML = "";
+  allPals().forEach((p, i) => {
+    const d = document.createElement("div");
+    d.className = "pal" + (sel.pal === i ? " sel" : "");
+    d.title = p.name + " — " + p.txt;
+    d.innerHTML = p.cols.map(c => `<div style="background:${c}"></div>`).join("");
+    if (i >= PALETTES.length) {
+      const x = document.createElement("b");
+      x.className = "palx"; x.textContent = "✕"; x.title = "delete custom palette";
+      x.onclick = ev => {
+        ev.stopPropagation();
+        CUSTOM_PALS.splice(i - PALETTES.length, 1);
+        localStorage.setItem("wolfy_palettes", JSON.stringify(CUSTOM_PALS));
+        if (sel.pal >= allPals().length) sel.pal = 0;
+        buildPalettes(); applyPrompt();
+      };
+      d.appendChild(x);
+    }
+    d.onclick = () => { sel.pal = i; buildPalettes(); applyPrompt(); };
+    el.appendChild(d);
+  });
+  const add = document.createElement("div");
+  add.className = "pal paladd";
+  add.title = "make a new palette (1-5 colors)";
+  add.textContent = "＋";
+  add.onclick = () => {
+    const ed = document.getElementById("paledit");
+    ed.style.display = ed.style.display === "none" ? "" : "none";
+    if (ed.style.display !== "none") {
+      if (!palColors().length) ["#2de2ff","#ff3cf0","#ffc93c"].forEach(c => palAddColor(c));
+      else palPhraseSync();
+    }
+  };
+  el.appendChild(add);
+}
+const PAL_SEED = ["#2de2ff","#ff3cf0","#ffc93c","#3cff9e","#ffffff"];
+function palColors() { return [...document.querySelectorAll("#palcols input")]; }
+function palAddColor(v) {
+  const box = document.getElementById("palcols");
+  if (box.children.length >= 5) return;
+  const inp = document.createElement("input");
+  inp.type = "color";
+  inp.value = typeof v === "string" ? v : (PAL_SEED[box.children.length] || "#ffffff");
+  inp.oninput = palPhraseSync;
+  box.appendChild(inp);
+  palPhraseSync();
+}
+function palRemoveColor() {
+  const box = document.getElementById("palcols");
+  if (box.children.length > 1) { box.lastChild.remove(); palPhraseSync(); }
+}
+function palPhraseSync() {
+  document.getElementById("palPhrase").value = colorPhrase(palColors().map(i => i.value));
+}
+function savePalette() {
+  const name = document.getElementById("palName").value.trim() || "Custom " + (CUSTOM_PALS.length + 1);
+  const cols = palColors().map(i => i.value);
+  const txt = document.getElementById("palPhrase").value.trim() || colorPhrase(cols);
+  CUSTOM_PALS.push({ name, txt, cols });
+  localStorage.setItem("wolfy_palettes", JSON.stringify(CUSTOM_PALS));
+  sel.pal = allPals().length - 1;
+  document.getElementById("paledit").style.display = "none";
+  document.getElementById("palName").value = "";
+  buildPalettes(); applyPrompt();
+}
+function applyPrompt() {
+  document.getElementById("prompt").value =
+    PRESETS[sel.preset].p.replace("{PAL}", allPals()[sel.pal].txt);
+}
+const TAKES = [ {name:"1×", v:1}, {name:"2×", v:2}, {name:"3×", v:3}, {name:"4×", v:4} ];
+sel.takes = 0;
+buildPresets(); buildPalettes(); applyPrompt();
+buildModels(); buildLoraList(); fetchLoraOptions(true); fetchSamplerOptions();
+chips("aspects", ASPECTS, "aspect", a => a.name);
+chips("durs", DURS, "dur", d => d.name);
+chips("paths", PATHS, "path", p => p.name);
+chips("takes", TAKES, "takes", t => t.name);
+
+/* ============================== engines ============================= */
+async function ping(base, dotId) {
+  try {
+    const r = await fetch(base + "/system_stats", { signal: AbortSignal.timeout(3000) });
+    document.getElementById(dotId).className = "dot " + (r.ok ? "on" : "off");
+    return r.ok;
+  } catch { document.getElementById(dotId).className = "dot off"; return false; }
+}
+function pingAll() { ping(VIDEO, "dotVideo"); ping(IMAGE, "dotImage"); }
+pingAll(); setInterval(pingAll, 10000);
+
+/* ------------- NDI header monitors ------------- */
+let NDIMON = [];
+const ndiSlug = n => n.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 60);
+async function loadNdiMon() {
+  try { NDIMON = (await (await fetch("/api/ndi_previews")).json()).sources || []; } catch { NDIMON = []; }
+  renderNdiMon();
+}
+async function saveNdiMon() {
+  try { await fetch("/api/ndi_previews", { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ sources: NDIMON }) }); } catch {}
+  renderNdiMon();
+}
+function renderNdiMon() {
+  const box = document.getElementById("ndimon");
+  box.querySelectorAll(".nditile").forEach(t => t.remove());
+  const add = box.querySelector(".ndiadd");
+  NDIMON.forEach(name => {
+    const t = document.createElement("div");
+    t.className = "nditile";
+    t.dataset.name = name;
+    t.title = name + " — click to open in capture";
+    t.innerHTML = `<img alt=""><span>${name}</span><b title="remove monitor">✕</b>`;
+    t.querySelector("b").onclick = ev => { ev.stopPropagation(); NDIMON = NDIMON.filter(n => n !== name); saveNdiMon(); };
+    t.onclick = () => {
+      if (mode !== "extend" && mode !== "restyle" && mode !== "upscale") setMode("restyle");
+      document.getElementById("capUrl").value = "ndi:" + name;
+      toast("capture source set: " + name);
+    };
+    box.insertBefore(t, add);
+  });
+  refreshNdiTiles();
+  if (typeof renderSources === "function") renderSources();   // keep the Sources column in sync
+}
+function refreshNdiTiles() {
+  document.querySelectorAll(".nditile").forEach(t => {
+    const img = t.querySelector("img");
+    const url = "/wolfy_ui/preview/" + ndiSlug(t.dataset.name) + ".jpg?t=" + Date.now();
+    const probe = new Image();
+    probe.onload = () => { img.src = probe.src; t.classList.remove("stale"); };
+    probe.onerror = () => t.classList.add("stale");
+    probe.src = url;
+  });
+}
+setInterval(refreshNdiTiles, 600);
+async function toggleNdiMonPicker() {
+  const p = document.getElementById("ndipick");
+  if (p.style.display !== "none") { p.style.display = "none"; return; }
+  p.style.display = "";
+  p.innerHTML = '<div class="dim">scanning NDI…</div>';
+  let sources = [];
+  try { sources = (await (await fetch("/api/ndi_sources")).json()).sources || []; } catch {}
+  const avail = sources.filter(s => !NDIMON.includes(s));
+  p.innerHTML = avail.length ? "" : '<div class="dim">no new NDI sources found — set sender IPs in the capture panel</div>';
+  avail.forEach(s => {
+    const d = document.createElement("div");
+    d.textContent = s;
+    d.onclick = () => { NDIMON.push(s); saveNdiMon(); p.style.display = "none"; };
+    p.appendChild(d);
+  });
+}
+document.addEventListener("click", ev => {
+  if (!ev.target.closest("#ndimon")) document.getElementById("ndipick").style.display = "none";
+});
+loadNdiMon();
+
+/* ------------- SOURCES column ------------- */
+/* NDI monitors come from NDIMON (server-side list); stream URLs are saved locally */
+let STREAMS = [];
+try { STREAMS = JSON.parse(localStorage.getItem("wolfy_streams")) || []; } catch {}
+function saveStreams() { localStorage.setItem("wolfy_streams", JSON.stringify(STREAMS)); renderSources(); }
+const SRC_CAPDUR = [3, 5, 10, 20];
+function srcCapture(url, secs) {
+  const info = document.getElementById("capInfo");
+  if (mode !== "extend" && mode !== "restyle" && mode !== "upscale") setMode("restyle");
+  document.getElementById("capUrl").value = url;
+  const i = SRC_CAPDUR.indexOf(secs); if (i >= 0) { sel.capdur = i; chips("capDurs", CAPDURS, "capdur", d => d.name); }
+  captureStream();
+}
+function renderSources() {
+  const box = document.getElementById("srclist");
+  box.innerHTML = "";
+  const addPanel = document.getElementById("srcadd");
+  if (addPanel) box.appendChild(addPanel);
+  const cards = [];
+  NDIMON.forEach(name => cards.push({ kind: "NDI", name, url: "ndi:" + name, mon: true }));
+  STREAMS.forEach(s => cards.push({ kind: s.kind, name: s.name || s.url, url: s.url, mon: false, stream: s }));
+  if (!cards.length) {
+    const e = document.createElement("div");
+    e.className = "srcempty";
+    e.innerHTML = "No sources yet.<br>＋ Add an NDI camera, an RTSP/RTMP/SRT stream, or a push listener.";
+    box.appendChild(e);
+    return;
+  }
+  cards.forEach(c => {
+    const d = document.createElement("div");
+    d.className = "srccard";
+    d.dataset.name = c.name;
+    d.dataset.mon = c.mon ? "1" : "";
+    const monHtml = c.mon
+      ? `<div class="mon"><img alt=""><span class="live"></span><span class="kind">${c.kind}</span></div>`
+      : `<div class="mon" style="aspect-ratio:auto;height:34px;display:flex;align-items:center;padding:0 10px;font-size:11px;color:var(--dim)">
+           ${c.url.length > 44 ? c.url.slice(0, 44) + "…" : c.url}<span class="kind">${c.kind}</span></div>`;
+    d.innerHTML = `${monHtml}<div class="nm" title="${c.name}">${c.name}</div>
+      <div class="acts">
+        <button title="capture 5 s">⏺ 5s</button><button title="capture 10 s">⏺ 10s</button>
+        <button title="set as capture source">→ use</button>
+        <button class="rm" title="remove source">✕</button>
+      </div>`;
+    const [b5, b10, buse, brm] = d.querySelectorAll("button");
+    b5.onclick = () => srcCapture(c.url, 5);
+    b10.onclick = () => srcCapture(c.url, 10);
+    buse.onclick = () => { if (mode !== "extend" && mode !== "restyle" && mode !== "upscale") setMode("restyle");
+                           document.getElementById("capUrl").value = c.url; toast("capture source set: " + c.name); };
+    brm.onclick = () => {
+      if (c.mon) { NDIMON = NDIMON.filter(n => n !== c.name); saveNdiMon(); }
+      else { STREAMS = STREAMS.filter(s => s !== c.stream); saveStreams(); }
+    };
+    box.appendChild(d);
+  });
+  refreshSourceTiles();
+}
+function refreshSourceTiles() {
+  document.querySelectorAll('.srccard[data-mon="1"]').forEach(card => {
+    const img = card.querySelector("img");
+    const probe = new Image();
+    probe.onload = () => { img.src = probe.src; card.classList.remove("stale"); };
+    probe.onerror = () => card.classList.add("stale");
+    probe.src = "/wolfy_ui/preview/" + ndiSlug(card.dataset.name) + ".jpg?t=" + Date.now();
+  });
+}
+setInterval(refreshSourceTiles, 600);
+async function toggleSrcAdd() {
+  let p = document.getElementById("srcadd");
+  if (p) { p.remove(); return; }
+  p = document.createElement("div");
+  p.className = "srcadd"; p.id = "srcadd";
+  p.innerHTML = `
+    <div style="font-size:11px;color:var(--dim);letter-spacing:2px">NDI</div>
+    <div class="row"><select id="srcNdiSel"><option value="">scanning…</option></select>
+      <button class="chip" style="flex:0" onclick="srcAddNdi()">Add</button></div>
+    <div style="font-size:11px;color:var(--dim);letter-spacing:2px;margin-top:4px">STREAM</div>
+    <input id="srcUrl" placeholder="rtsp:// · rtmp:// · srt:// · 'listen' · 'srt-listen'" spellcheck="false">
+    <div class="row"><input id="srcName" placeholder="label (optional)">
+      <button class="chip" style="flex:0" onclick="srcAddStream()">Add</button></div>`;
+  document.getElementById("srclist").prepend(p);
+  try {
+    const j = await (await fetch("/api/ndi_sources")).json();
+    const sel_ = document.getElementById("srcNdiSel");
+    if (!sel_) return;
+    const avail = (j.sources || []).filter(s => !NDIMON.includes(s));
+    sel_.innerHTML = avail.length ? "" : '<option value="">no new NDI sources</option>';
+    avail.forEach(s => { const o = document.createElement("option"); o.value = s; o.textContent = s; sel_.appendChild(o); });
+  } catch {}
+}
+function srcAddNdi() {
+  const v = (document.getElementById("srcNdiSel") || {}).value;
+  if (!v) return toast("Pick an NDI source first.");
+  NDIMON.push(v); saveNdiMon();
+  const p = document.getElementById("srcadd"); if (p) p.remove();
+}
+function srcAddStream() {
+  const url = (document.getElementById("srcUrl").value || "").trim();
+  if (!url) return toast("Enter a stream URL.");
+  const name = (document.getElementById("srcName").value || "").trim();
+  const kind = /^rtsp/i.test(url) ? "RTSP" : /^rtmp/i.test(url) ? "RTMP" : /^srt/i.test(url) ? "SRT" :
+               /^srt-listen$/i.test(url) ? "SRT IN" : /^listen$/i.test(url) ? "RTMP IN" : "STREAM";
+  STREAMS.push({ url, name, kind });
+  saveStreams();
+  const p = document.getElementById("srcadd"); if (p) p.remove();
+}
+renderSources();
+
+function toast(msg) {
+  const t = document.getElementById("toast");
+  t.textContent = msg; t.className = "toast show";
+  setTimeout(() => t.className = "toast", 8000);
+}
+
+/* ============================== graphs ============================== */
+function seedVal() {
+  const el = document.getElementById("seed");
+  const s = el.value.trim();
+  const v = s ? parseInt(s) : Math.floor(Math.random() * 1e9);
+  el.placeholder = "random (last: " + v + ")";
+  return v;
+}
+function ltxGraph({ prompt, negative, w, h, frames, steps, cfg, seed, imageName, prefix, loop }) {
+  const g = {
+    "1":  { class_type:"CheckpointLoaderSimple", inputs:{ ckpt_name: CKPT_VIDEO } },
+    "13": { class_type:"LTXAVTextEncoderLoader", inputs:{ text_encoder: CKPT_TE, ckpt_name: CKPT_VIDEO, device:"default" } },
+    "14": { class_type:"LTXVAudioVAELoader", inputs:{ ckpt_name: CKPT_VIDEO } },
+    "3":  { class_type:"CLIPTextEncode", inputs:{ text: prompt, clip:["13",0] } },
+    "4":  { class_type:"CLIPTextEncode", inputs:{ text: negative, clip:["13",0] } },
+    "5":  { class_type:"LTXVConditioning", inputs:{ positive:["3",0], negative:["4",0], frame_rate:24.0 } },
+    "6":  { class_type:"EmptyLTXVLatentVideo", inputs:{ width:w, height:h, length:frames, batch_size:1 } },
+    "15": { class_type:"LTXVEmptyLatentAudio", inputs:{ audio_vae:["14",0], frames_number:frames, frame_rate:24, batch_size:1 } },
+    "9":  { class_type:"KSampler", inputs:{ model:["8",0], positive:["5",0], negative:["5",1],
+            latent_image:["16",0], seed, steps, cfg, sampler_name: curSampler(), scheduler: curScheduler(), denoise:1.0 } },
+    "17": { class_type:"LTXVSeparateAVLatent", inputs:{ av_latent:["9",0] } },
+    "10": { class_type:"VAEDecodeTiled", inputs:{ samples:["17",0], vae:["1",2],
+            tile_size:768, overlap:64, temporal_size:4096, temporal_overlap:4 } },
+    "11": { class_type:"CreateVideo", inputs:{ images:["10",0], fps:24.0 } },
+    "12": { class_type:"SaveVideo", inputs:{ video:["11",0], filename_prefix: prefix || "wolfy/loop", format:"auto", codec:"auto" } },
+  };
+  g["8"] = { class_type:"ModelSamplingLTXV", inputs:{ model: ltxBaseModel(g), max_shift:2.05, base_shift:0.95 } };
+  if (imageName) {
+    g["2"] = { class_type:"LoadImage", inputs:{ image: imageName } };
+    g["7"] = { class_type:"LTXVImgToVideoInplace",
+               inputs:{ vae:["1",2], image:["2",0], latent:["6",0], strength:1.0, bypass:false } };
+    g["16"] = { class_type:"LTXVConcatAVLatent", inputs:{ video_latent:["7",0], audio_latent:["15",0] } };
+  } else {
+    g["16"] = { class_type:"LTXVConcatAVLatent", inputs:{ video_latent:["6",0], audio_latent:["15",0] } };
+  }
+  if (loop) g["11"].inputs.images = addLoopWrap(g, ["10", 0], frames);
+  return g;
+}
+/* Wan 2.2 core: image → video (always needs a start image; 16fps, no audio path) */
+function wanCore(g, { prompt, negative, w, h, frames, steps, cfg, seed, imageRef }) {
+  const M = MODELS.find(m => m.wan);
+  g["W1"] = { class_type:"CheckpointLoaderSimple", inputs:{ ckpt_name: M.ckpt } };
+  g["W2"] = { class_type:"CLIPLoader", inputs:{ clip_name:"umt5_xxl_fp8_e4m3fn_scaled.safetensors", type:"wan", device:"default" } };
+  g["W3"] = { class_type:"VAELoader", inputs:{ vae_name:"wan_2.1_vae.safetensors" } };
+  g["W4"] = { class_type:"CLIPTextEncode", inputs:{ text: prompt, clip:["W2",0] } };
+  g["W5"] = { class_type:"CLIPTextEncode", inputs:{ text: negative, clip:["W2",0] } };
+  g["W6"] = { class_type:"WanImageToVideo", inputs:{ positive:["W4",0], negative:["W5",0], vae:["W3",0],
+              width:w, height:h, length:frames, batch_size:1, start_image: imageRef } };
+  const staged = !!(document.getElementById("wanStaged") || {}).checked;
+  let lastLatent;
+  if (staged) {
+    // two-stage sampling: high-noise LoRA expert first, low-noise expert finishes.
+    // costs a double model re-patch per render — opt-in for final-quality passes.
+    g["W8"]  = { class_type:"ModelSamplingSD3", inputs:{ model: applyLorasStaged(g, ["W1",0], "high", "LORAH"), shift:8.0 } };
+    g["W8b"] = { class_type:"ModelSamplingSD3", inputs:{ model: applyLorasStaged(g, ["W1",0], "low", "LORAL"), shift:8.0 } };
+    const swEl = document.getElementById("wanSwitch");
+    const sw = Math.max(1, Math.min(swEl ? +swEl.value || 15 : 15, steps - 1));
+    g["W9"]  = { class_type:"KSamplerAdvanced", inputs:{ model:["W8",0], add_noise:"enable", noise_seed:seed,
+                 steps, cfg, sampler_name: curSampler(), scheduler: curScheduler(),
+                 positive:["W6",0], negative:["W6",1], latent_image:["W6",2],
+                 start_at_step:0, end_at_step:sw, return_with_leftover_noise:"enable" } };
+    g["W9b"] = { class_type:"KSamplerAdvanced", inputs:{ model:["W8b",0], add_noise:"disable", noise_seed:seed,
+                 steps, cfg, sampler_name: curSampler(), scheduler: curScheduler(),
+                 positive:["W6",0], negative:["W6",1], latent_image:["W9",0],
+                 start_at_step:sw, end_at_step:10000, return_with_leftover_noise:"disable" } };
+    lastLatent = ["W9b", 0];
+  } else {
+    // fast single pass: one patched model, cached across consecutive renders.
+    // staged loras apply at half strength here so high+low stacking doesn't overcook.
+    g["W8"] = { class_type:"ModelSamplingSD3", inputs:{ model: applyLorasSinglePass(g, ["W1",0]), shift:8.0 } };
+    g["W9"] = { class_type:"KSampler", inputs:{ model:["W8",0], positive:["W6",0], negative:["W6",1],
+                latent_image:["W6",2], seed, steps, cfg, sampler_name: curSampler(), scheduler: curScheduler(), denoise:1.0 } };
+    lastLatent = ["W9", 0];
+  }
+  g["W10"] = { class_type:"VAEDecodeTiled", inputs:{ samples: lastLatent, vae:["W3",0],
+               tile_size:768, overlap:64, temporal_size:4096, temporal_overlap:4 } };
+  return ["W10", 0];
+}
+function wanGraph({ prompt, negative, w, h, frames, steps, cfg, seed, imageName, prefix, loop }) {
+  const g = {
+    "20": { class_type:"LoadImage", inputs:{ image: imageName } },
+    "23": { class_type:"ResizeImageMaskNode", inputs:{ input:["20",0], resize_type:"scale dimensions",
+            "resize_type.width":w, "resize_type.height":h, "resize_type.crop":"center", scale_method:"lanczos" } },
+  };
+  const imgs = wanCore(g, { prompt, negative, w, h, frames, steps, cfg, seed, imageRef:["23",0] });
+  g["11"] = { class_type:"CreateVideo", inputs:{ images: imgs, fps:16.0 } };
+  if (loop) g["11"].inputs.images = addLoopWrap(g, imgs, frames, 16);
+  g["12"] = { class_type:"SaveVideo", inputs:{ video:["11",0], filename_prefix: prefix || "wolfy/loop", format:"auto", codec:"auto" } };
+  return g;
+}
+function wanExtendGraph({ prompt, negative, w, h, frames, steps, cfg, seed, srcName, merge, prefix, loop, loopTotal }) {
+  const g = {
+    "20": { class_type:"LoadVideo", inputs:{ file: srcName } },
+    "21": { class_type:"GetVideoComponents", inputs:{ video:["20",0] } },
+    "22": { class_type:"ImageFromBatch", inputs:{ image:["21",0], batch_index:-1, length:1 } },
+    "23": { class_type:"ResizeImageMaskNode", inputs:{ input:["22",0], resize_type:"scale dimensions",
+            "resize_type.width":w, "resize_type.height":h, "resize_type.crop":"center", scale_method:"lanczos" } },
+  };
+  const imgs = wanCore(g, { prompt, negative, w, h, frames, steps, cfg, seed, imageRef:["23",0] });
+  if (merge) {
+    g["24"] = { class_type:"ResizeImageMaskNode", inputs:{ input:["21",0], resize_type:"scale dimensions",
+                "resize_type.width":w, "resize_type.height":h, "resize_type.crop":"center", scale_method:"lanczos" } };
+    g["25"] = { class_type:"ImageFromBatch", inputs:{ image: imgs, batch_index:1, length:4096 } };
+    g["26"] = { class_type:"ImageBatch", inputs:{ image1:["24",0], image2:["25",0] } };
+    g["11"] = { class_type:"CreateVideo", inputs:{ images:["26",0], fps:["21",2] } };
+    if (loop && loopTotal) g["11"].inputs.images = addLoopWrap(g, ["26",0], loopTotal, 16);
+  } else {
+    g["11"] = { class_type:"CreateVideo", inputs:{ images: imgs, fps:16.0 } };
+  }
+  g["12"] = { class_type:"SaveVideo", inputs:{ video:["11",0], filename_prefix: prefix || "wolfy/loop", format:"auto", codec:"auto" } };
+  return g;
+}
+/* LTX video→video: encode source frames, partially re-denoise per prompt (motion kept, look repainted) */
+function v2vGraph({ prompt, negative, w, h, steps, cfg, seed, srcName, denoise }) {
+  const g = {
+    "1":  { class_type:"CheckpointLoaderSimple", inputs:{ ckpt_name: CKPT_VIDEO } },
+    "13": { class_type:"LTXAVTextEncoderLoader", inputs:{ text_encoder: CKPT_TE, ckpt_name: CKPT_VIDEO, device:"default" } },
+    "14": { class_type:"LTXVAudioVAELoader", inputs:{ ckpt_name: CKPT_VIDEO } },
+    "20": { class_type:"LoadVideo", inputs:{ file: srcName } },
+    "21": { class_type:"GetVideoComponents", inputs:{ video:["20",0] } },
+    "24": { class_type:"ResizeImageMaskNode", inputs:{ input:["21",0], resize_type:"scale dimensions",
+            "resize_type.width":w, "resize_type.height":h, "resize_type.crop":"center", scale_method:"lanczos" } },
+    "30": { class_type:"VAEEncode", inputs:{ pixels:["24",0], vae:["1",2] } },
+    "3":  { class_type:"CLIPTextEncode", inputs:{ text: prompt, clip:["13",0] } },
+    "4":  { class_type:"CLIPTextEncode", inputs:{ text: negative, clip:["13",0] } },
+    "5":  { class_type:"LTXVConditioning", inputs:{ positive:["3",0], negative:["4",0], frame_rate:["21",2] } },
+    "15": { class_type:"LTXVEmptyLatentAudio", inputs:{ audio_vae:["14",0], frames_number:["21",3], frame_rate:24, batch_size:1 } },
+    "16": { class_type:"LTXVConcatAVLatent", inputs:{ video_latent:["30",0], audio_latent:["15",0] } },
+    "9":  { class_type:"KSampler", inputs:{ model:["8",0], positive:["5",0], negative:["5",1],
+            latent_image:["16",0], seed, steps, cfg, sampler_name: curSampler(), scheduler: curScheduler(), denoise } },
+    "17": { class_type:"LTXVSeparateAVLatent", inputs:{ av_latent:["9",0] } },
+    "10": { class_type:"VAEDecodeTiled", inputs:{ samples:["17",0], vae:["1",2],
+            tile_size:768, overlap:64, temporal_size:4096, temporal_overlap:4 } },
+    "11": { class_type:"CreateVideo", inputs:{ images:["10",0], fps:["21",2] } },
+    "12": { class_type:"SaveVideo", inputs:{ video:["11",0], filename_prefix:"wolfy/loop", format:"auto", codec:"auto" } },
+  };
+  g["8"] = { class_type:"ModelSamplingLTXV", inputs:{ model: ltxBaseModel(g), max_shift:2.05, base_shift:0.95 } };
+  return g;
+}
+async function goRestyle() {
+  const btn = document.getElementById("go");
+  const job = document.getElementById("job");
+  const prompt = document.getElementById("prompt").value.trim();
+  if (!prompt) return toast("Describe the new look first.");
+  if (!src) return toast("Pick a source video first.");
+  if (!src.w) return toast("Still reading source dimensions — try again in a second.");
+  const negative = document.getElementById("negative").value;
+  const { W, H } = snap32(src.w, src.h);
+  const steps = +document.getElementById("steps").value;
+  const cfg = +document.getElementById("cfg").value;
+  const seed = seedVal();
+  const denoise = V2V[sel.v2v].d;
+
+  btn.disabled = true; job.className = "job show";
+  document.getElementById("fill").style.width = "0%";
+  let ws = null;
+  try {
+    if (!await ping(VIDEO, "dotVideo")) throw new Error("3090 Ti engine (:8188) is offline — start it with run_dual_gpu.bat");
+    curStage = "uploading source video";
+    stageTxt(curStage);
+    const blob = src.file || await (await fetch(src.url)).blob();
+    const srcName = await uploadVid(blob);
+    curStage = `3090 Ti · restyling (${V2V[sel.v2v].name.toLowerCase()})`;
+    stageTxt(curStage);
+    ws = trackProgress(VIDEO);
+    const id = await submit(VIDEO, v2vGraph({ prompt, negative, w:W, h:H, steps, cfg, seed, srcName, denoise }));
+    await waitDone(VIDEO, id);
+    stageTxt("done ✔");
+    document.getElementById("fill").style.width = "100%";
+    loadGallery();
+  } catch (e) {
+    toast("⚠ " + e.message);
+    stageTxt("failed");
+  } finally {
+    ws && ws.close();
+    btn.disabled = false;
+    setTimeout(() => { job.className = "job"; }, 4000);
+  }
+}
+function extendGraph({ prompt, negative, w, h, frames, steps, cfg, seed, srcName, merge, prefix, loop, loopTotal }) {
+  const g = {
+    "1":  { class_type:"CheckpointLoaderSimple", inputs:{ ckpt_name: CKPT_VIDEO } },
+    "13": { class_type:"LTXAVTextEncoderLoader", inputs:{ text_encoder: CKPT_TE, ckpt_name: CKPT_VIDEO, device:"default" } },
+    "14": { class_type:"LTXVAudioVAELoader", inputs:{ ckpt_name: CKPT_VIDEO } },
+    // source video → last frame, resized to target dims
+    "20": { class_type:"LoadVideo", inputs:{ file: srcName } },
+    "21": { class_type:"GetVideoComponents", inputs:{ video:["20",0] } },
+    "22": { class_type:"ImageFromBatch", inputs:{ image:["21",0], batch_index:-1, length:1 } },
+    "23": { class_type:"ResizeImageMaskNode", inputs:{ input:["22",0], resize_type:"scale dimensions",
+            "resize_type.width":w, "resize_type.height":h, "resize_type.crop":"center", scale_method:"lanczos" } },
+    // i2v continuation from that frame
+    "3":  { class_type:"CLIPTextEncode", inputs:{ text: prompt, clip:["13",0] } },
+    "4":  { class_type:"CLIPTextEncode", inputs:{ text: negative, clip:["13",0] } },
+    "5":  { class_type:"LTXVConditioning", inputs:{ positive:["3",0], negative:["4",0], frame_rate:24.0 } },
+    "6":  { class_type:"EmptyLTXVLatentVideo", inputs:{ width:w, height:h, length:frames, batch_size:1 } },
+    "7":  { class_type:"LTXVImgToVideoInplace", inputs:{ vae:["1",2], image:["23",0], latent:["6",0], strength:1.0, bypass:false } },
+    "15": { class_type:"LTXVEmptyLatentAudio", inputs:{ audio_vae:["14",0], frames_number:frames, frame_rate:24, batch_size:1 } },
+    "16": { class_type:"LTXVConcatAVLatent", inputs:{ video_latent:["7",0], audio_latent:["15",0] } },
+    "9":  { class_type:"KSampler", inputs:{ model:["8",0], positive:["5",0], negative:["5",1],
+            latent_image:["16",0], seed, steps, cfg, sampler_name: curSampler(), scheduler: curScheduler(), denoise:1.0 } },
+    "17": { class_type:"LTXVSeparateAVLatent", inputs:{ av_latent:["9",0] } },
+    "10": { class_type:"VAEDecodeTiled", inputs:{ samples:["17",0], vae:["1",2],
+            tile_size:768, overlap:64, temporal_size:4096, temporal_overlap:4 } },
+    "12": { class_type:"SaveVideo", inputs:{ video:["11",0], filename_prefix: prefix || "wolfy/loop", format:"auto", codec:"auto" } },
+  };
+  g["8"] = { class_type:"ModelSamplingLTXV", inputs:{ model: ltxBaseModel(g), max_shift:2.05, base_shift:0.95 } };
+  if (merge) {
+    // resize full source batch to match, drop the duplicated seam frame, append, keep source fps
+    g["24"] = { class_type:"ResizeImageMaskNode", inputs:{ input:["21",0], resize_type:"scale dimensions",
+                "resize_type.width":w, "resize_type.height":h, "resize_type.crop":"center", scale_method:"lanczos" } };
+    g["25"] = { class_type:"ImageFromBatch", inputs:{ image:["10",0], batch_index:1, length:4096 } };
+    g["26"] = { class_type:"ImageBatch", inputs:{ image1:["24",0], image2:["25",0] } };
+    g["11"] = { class_type:"CreateVideo", inputs:{ images:["26",0], fps:["21",2] } };
+    if (loop && loopTotal) g["11"].inputs.images = addLoopWrap(g, ["26", 0], loopTotal);
+  } else {
+    g["11"] = { class_type:"CreateVideo", inputs:{ images:["10",0], fps:24.0 } };
+  }
+  return g;
+}
+function stillGraph({ prompt, negative, w, h, seed }) {
+  return {
+    "4": { class_type:"CheckpointLoaderSimple", inputs:{ ckpt_name: CKPT_IMAGE } },
+    "5": { class_type:"EmptyLatentImage", inputs:{ width:w, height:h, batch_size:1 } },
+    "6": { class_type:"CLIPTextEncode", inputs:{ text:"masterpiece, best quality, highly detailed illustration, " + prompt, clip:["4",1] } },
+    "7": { class_type:"CLIPTextEncode", inputs:{ text:"low quality, worst quality, blurry, watermark, signature, text, jpeg artifacts, " + negative, clip:["4",1] } },
+    "3": { class_type:"KSampler", inputs:{ seed, steps:28, cfg:6, sampler_name:"dpmpp_2m", scheduler:"karras",
+           denoise:1, model:["4",0], positive:["6",0], negative:["7",0], latent_image:["5",0] } },
+    "8": { class_type:"VAEDecode", inputs:{ samples:["3",0], vae:["4",2] } },
+    "9": { class_type:"SaveImage", inputs:{ filename_prefix:"wolfy/still", images:["8",0] } },
+  };
+}
+
+/* ============================== run ================================ */
+async function submit(base, graph) {
+  const r = await fetch(base + "/prompt", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ prompt: graph, client_id: CLIENT }),
+  });
+  const j = await r.json();
+  if (!r.ok || j.error) throw new Error(JSON.stringify(j.error || j).slice(0, 300));
+  return j.prompt_id;
+}
+async function waitDone(base, id, onTick) {
+  for (;;) {
+    await new Promise(r => setTimeout(r, 2500));
+    onTick && onTick();
+    try {
+      const r = await fetch(`${base}/history/${id}`);
+      const j = await r.json();
+      if (j[id]) {
+        const st = j[id].status;
+        if (st.status_str === "error") {
+          const err = (st.messages || []).find(m => m[0] === "execution_error");
+          throw new Error(err ? err[1].exception_message.slice(0, 300) : "execution error");
+        }
+        if (st.completed) return j[id].outputs;
+      }
+    } catch (e) { if (e.message !== "Failed to fetch") throw e; }
+  }
+}
+function trackProgress(base) {
+  try {
+    const ws = new WebSocket(base.replace("http", "ws") + "/ws?clientId=" + CLIENT);
+    ws.onmessage = ev => {
+      if (typeof ev.data !== "string") return;
+      const m = JSON.parse(ev.data);
+      if (m.type === "progress") {
+        const pct = Math.round(100 * m.data.value / m.data.max);
+        document.getElementById("fill").style.width = pct + "%";
+        stageTxt(curStage + " — step " + m.data.value + "/" + m.data.max);
+      }
+    };
+    return ws;
+  } catch { return null; }
+}
+let curStage = "";
+function stageTxt(t) { document.getElementById("stage").textContent = t; }
+
+/* ---- segment chaining: renders any duration as 8s LTX shots stitched server-side ---- */
+function firstMp4(outs) {
+  return Object.values(outs).flatMap(o => o.images || []).find(f => f.filename.endsWith(".mp4"));
+}
+async function uploadVid(blob) {
+  const fd = new FormData();
+  fd.append("image", new File([blob], "wolfy_chain_" + Date.now() + ".mp4", { type: "video/mp4" }));
+  fd.append("type", "input");
+  const up = await fetch(VIDEO + "/upload/image", { method: "POST", body: fd });
+  if (!up.ok) throw new Error("upload to video engine failed");
+  return (await up.json()).name;
+}
+// create start: pass imageName (styled) or nothing (t2v). extend start: pass srcName + merge.
+async function renderChain({ prompt, negative, w, h, totalFrames, steps, cfg, seed, imageName, srcName, merge, tag, loop, M }) {
+  M = M || MODELS[sel.vmodel];
+  const segMax = M.segMax;
+  const nSegs = Math.max(1, Math.ceil((totalFrames - 1) / (segMax - 1)));
+  let done = 0, prevFile = null, segIdx = 0;
+  while (done < totalFrames) {
+    segIdx++;
+    const segFrames = Math.min(segMax, totalFrames - done + (segIdx > 1 ? 1 : 0));
+    const last = done + segFrames - (segIdx > 1 ? 1 : 0) >= totalFrames;
+    const prefix = last ? "wolfy/loop" : "wolfy/parts/seg";
+    curStage = (tag || "") + (nSegs > 1 ? `segment ${segIdx}/${nSegs} · ` : "") + "3090 Ti · " + M.name + " rendering";
+    stageTxt(curStage);
+    let graph;
+    if (segIdx === 1 && !srcName) {
+      const builder = M.wan ? wanGraph : ltxGraph;
+      graph = builder({ prompt, negative, w, h, frames: segFrames, steps, cfg, seed, imageName, prefix, loop: loop && last });
+    } else {
+      let source = srcName;
+      if (segIdx > 1) {
+        const sub = prevFile.subfolder ? prevFile.subfolder + "/" : "";
+        const blob = await (await fetch("/ComfyUI/output/" + sub + encodeURIComponent(prevFile.filename), { cache: "no-store" })).blob();
+        source = await uploadVid(blob);
+      }
+      const doMerge = segIdx === 1 ? (merge !== false) : true;
+      const builder = M.wan ? wanExtendGraph : extendGraph;
+      graph = builder({ prompt, negative, w, h, frames: segFrames, steps, cfg,
+                        seed: seed + segIdx, srcName: source, merge: doMerge, prefix,
+                        loop: loop && last && doMerge, loopTotal: totalFrames });
+    }
+    const id = await submit(VIDEO, graph);
+    prevFile = firstMp4(await waitDone(VIDEO, id));
+    if (!prevFile) throw new Error("segment produced no video output");
+    done += segFrames - (segIdx > 1 ? 1 : 0);
+  }
+  return prevFile;
+}
+
+async function goExtend() {
+  const btn = document.getElementById("go");
+  const job = document.getElementById("job");
+  const prompt = document.getElementById("prompt").value.trim();
+  if (!prompt) return toast("Write a prompt first.");
+  if (!src) return toast("Pick a source video first.");
+  if (!src.w) return toast("Still reading source dimensions — try again in a second.");
+  const M = MODELS[sel.vmodel];
+  const negative = document.getElementById("negative").value;
+  const { W, H } = snap32(src.w, src.h);
+  const frames = DURS[sel.dur].s * M.fps + 1;
+  const steps = +document.getElementById("steps").value;
+  const cfg = +document.getElementById("cfg").value;
+  const seed = seedVal();
+
+  btn.disabled = true; job.className = "job show";
+  document.getElementById("fill").style.width = "0%";
+  let ws = null;
+  try {
+    if (!await ping(VIDEO, "dotVideo")) throw new Error("3090 Ti engine (:8188) is offline — start it with run_dual_gpu.bat");
+    // ship the source video into the engine's input folder
+    curStage = "uploading source video";
+    stageTxt(curStage);
+    const blob = src.file || await (await fetch(src.url)).blob();
+    const fd = new FormData();
+    fd.append("image", new File([blob], "wolfy_src_" + Date.now() + ".mp4", { type: "video/mp4" }));
+    fd.append("type", "input");
+    const up = await fetch(VIDEO + "/upload/image", { method: "POST", body: fd });
+    if (!up.ok) throw new Error("upload of source video failed");
+    const srcName = (await up.json()).name;
+    // chain of extension segments: last frame → i2v continuation → merge
+    curStage = "3090 Ti · extending video";
+    stageTxt(curStage);
+    ws = trackProgress(VIDEO);
+    await renderChain({ prompt, negative, w:W, h:H, totalFrames: frames, steps, cfg, seed, srcName, merge, tag: "", M });
+    stageTxt("done ✔");
+    document.getElementById("fill").style.width = "100%";
+    loadGallery(); loadSources();
+  } catch (e) {
+    toast("⚠ " + e.message);
+    stageTxt("failed");
+  } finally {
+    ws && ws.close();
+    btn.disabled = false;
+    setTimeout(() => { job.className = "job"; }, 4000);
+  }
+}
+
+async function go() {
+  if (mode === "extend") return goExtend();
+  if (mode === "upscale") return goUpscale();
+  if (mode === "animate") return goAnimate();
+  if (mode === "restyle") return goRestyle();
+  const btn = document.getElementById("go");
+  const job = document.getElementById("job");
+  const prompt = document.getElementById("prompt").value.trim();
+  if (!prompt) return toast("Write a prompt first.");
+  const M = MODELS[sel.vmodel];
+  const negative = document.getElementById("negative").value;
+  const { w, h } = ASPECTS[sel.aspect];
+  const frames = DURS[sel.dur].s * M.fps + 1;
+  const steps = +document.getElementById("steps").value;
+  const cfg = +document.getElementById("cfg").value;
+  const baseSeed = seedVal();
+  const styled = sel.path === 1 || M.wan;   // Wan is i2v-only: always start from a still
+  const n = TAKES[sel.takes].v;
+
+  btn.disabled = true; job.className = "job show";
+  document.getElementById("fill").style.width = "0%";
+  let ws = null;
+  try {
+   for (let t = 0; t < n; t++) {
+    const seed = baseSeed + t;
+    const tag = n > 1 ? `take ${t + 1}/${n} · ` : "";
+    document.getElementById("fill").style.width = "0%";
+    let imageName = null;
+    if (styled) {
+      // stage 1: still on A4000
+      curStage = tag + "A4000 · painting still";
+      stageTxt(curStage);
+      if (!await ping(IMAGE, "dotImage")) throw new Error("A4000 engine (:8189) is offline — start it with run_dual_gpu.bat");
+      const sid = await submit(IMAGE, stillGraph({ prompt, negative, w, h, seed }));
+      const outs = await waitDone(IMAGE, sid);
+      const img = Object.values(outs).flatMap(o => o.images || [])[0];
+      if (!img) throw new Error("still generation produced no image");
+      // ferry the still from A4000 engine to 3090 Ti engine
+      curStage = tag + "handing still to 3090 Ti";
+      stageTxt(curStage);
+      const blob = await (await fetch(`${IMAGE}/view?filename=${encodeURIComponent(img.filename)}&subfolder=${encodeURIComponent(img.subfolder)}&type=output`)).blob();
+      const fd = new FormData();
+      imageName = "wolfy_still_" + Date.now() + ".png";
+      fd.append("image", new File([blob], imageName, { type: "image/png" }));
+      fd.append("type", "input");
+      const up = await fetch(VIDEO + "/upload/image", { method: "POST", body: fd });
+      if (!up.ok) throw new Error("upload of still to video engine failed");
+      imageName = (await up.json()).name;
+    }
+    // stage 2: video on 3090 Ti
+    if (!await ping(VIDEO, "dotVideo")) throw new Error("3090 Ti engine (:8188) is offline — start it with run_dual_gpu.bat");
+    ws = trackProgress(VIDEO);
+    await renderChain({ prompt, negative, w, h, totalFrames: frames, steps, cfg, seed, imageName, tag, loop: loopWrap, M });
+    ws && ws.close(); ws = null;
+    loadGallery();
+   }
+    stageTxt("done ✔");
+    document.getElementById("fill").style.width = "100%";
+  } catch (e) {
+    toast("⚠ " + e.message);
+    stageTxt("failed");
+  } finally {
+    ws && ws.close();
+    btn.disabled = false;
+    setTimeout(() => { job.className = "job"; }, 4000);
+  }
+}
+
+/* ============================== upscale ============================= */
+const HDT = [ { name:"1080p", w:1920, h:1080 }, { name:"1440p", w:2560, h:1440 }, { name:"4K", w:3840, h:2160 } ];
+sel.hd = 0;
+async function goUpscale() {
+  if (!src) return toast("Pick a video to upscale first.");
+  return upscaleLoop(src.name, src.url, src.file);
+}
+async function upscaleLoop(fname, url, fileObj) {
+  const t = HDT[sel.hd];
+  const job = document.getElementById("job");
+  job.className = "job show";
+  document.getElementById("fill").style.width = "0%";
+  try {
+    if (!await ping(IMAGE, "dotImage")) throw new Error("A4000 engine (:8189) is offline — start it with run_dual_gpu.bat");
+    curStage = `A4000 · upscaling to ${t.name}`;
+    stageTxt("uploading " + fname);
+    const blob = fileObj || await (await fetch(url)).blob();
+    const fd = new FormData();
+    fd.append("image", new File([blob], "wolfy_up_" + Date.now() + ".mp4", { type: "video/mp4" }));
+    fd.append("type", "input");
+    const up = await fetch(IMAGE + "/upload/image", { method: "POST", body: fd });
+    if (!up.ok) throw new Error("upload of video to A4000 failed");
+    const srcName = (await up.json()).name;
+    stageTxt(curStage + " — this runs beside video renders, it won't block the 3090 Ti");
+    const g = {
+      "1": { class_type:"LoadVideo", inputs:{ file: srcName } },
+      "2": { class_type:"GetVideoComponents", inputs:{ video:["1",0] } },
+      "3": { class_type:"UpscaleModelLoader", inputs:{ model_name:"RealESRGAN_x4plus.pth" } },
+      "4": { class_type:"ImageUpscaleWithModel", inputs:{ upscale_model:["3",0], image:["2",0] } },
+      "5": { class_type:"ResizeImageMaskNode", inputs:{ input:["4",0], resize_type:"scale dimensions",
+             "resize_type.width":t.w, "resize_type.height":t.h, "resize_type.crop":"center", scale_method:"lanczos" } },
+      "6": { class_type:"CreateVideo", inputs:{ images:["5",0], fps:["2",2] } },
+      "7": { class_type:"SaveVideo", inputs:{ video:["6",0], filename_prefix:"wolfy/hd" + t.name, format:"auto", codec:"auto" } },
+    };
+    const id = await submit(IMAGE, g);
+    await waitDone(IMAGE, id);
+    stageTxt(`done ✔ ${t.name}`);
+    document.getElementById("fill").style.width = "100%";
+    loadGallery();
+  } catch (e) {
+    toast("⚠ " + e.message);
+    stageTxt("failed");
+  } finally {
+    setTimeout(() => { job.className = "job"; }, 4000);
+  }
+}
+
+/* ============================== gallery ============================= */
+const LOOPS_DIR = "/ComfyUI/output/wolfy/";   // served by the same http.server (survives engine restarts)
+async function loadGallery() {
+  const gal = document.getElementById("galfill");
+  try {
+    const r = await fetch(LOOPS_DIR, { cache: "no-store" });
+    if (r.status === 404) {
+      gal.innerHTML = '<div class="empty">No loops yet — dial in a vibe and hit GENERATE.</div>';
+      return;
+    }
+    if (!r.ok) throw new Error("no dir");
+    const html = await r.text();
+    const files = [...html.matchAll(/href="([^"]+\.mp4)"/g)].map(m => decodeURIComponent(m[1]));
+    if (!files.length) {
+      gal.innerHTML = '<div class="empty">No loops yet — dial in a vibe and hit GENERATE.</div>';
+      return;
+    }
+    gal.innerHTML = "";
+    files.reverse().forEach(fname => {
+      const url = LOOPS_DIR + encodeURIComponent(fname);
+      const f = { filename: fname };
+      const card = document.createElement("div");
+      card.className = "card";
+      card.innerHTML = `
+        <video src="${url}#t=0.001" loop muted playsinline preload="metadata"
+               onloadedmetadata="this.style.aspectRatio = this.videoWidth + '/' + this.videoHeight"
+               onmouseenter="this.play()" onmouseleave="this.pause()"></video>
+        <div class="meta">
+          <span>${f.filename}</span>
+          <button title="Continue this video" data-act="ext">⇢</button>
+          <button title="Add to show playlist" data-act="pl">＋</button>
+          <button title="Upscale on the A4000" data-act="hd">⬆HD</button>
+          <button title="Fullscreen — put this on the projector" data-act="proj">⛶</button>
+          <a href="${url}" download="${f.filename}"><button title="Download">⬇</button></a>
+        </div>`;
+      card.querySelector('[data-act="proj"]').onclick = () => {
+        const v = card.querySelector("video");
+        v.play();
+        v.requestFullscreen ? v.requestFullscreen() : v.webkitRequestFullscreen();
+      };
+      card.querySelector('[data-act="ext"]').onclick = () => extendFrom(url);
+      card.querySelector('[data-act="pl"]').onclick = () => addToPlaylist(f.filename, url);
+      card.querySelector('[data-act="hd"]').onclick = () => upscaleLoop(f.filename, url);
+      gal.appendChild(card);
+    });
+  } catch {
+    gal.innerHTML = '<div class="empty">Gallery unavailable — launch everything with run_dual_gpu.bat</div>';
+  }
+}
+chips("hdTarget", HDT, "hd", t => t.name);
+loadGallery();
+</script>
+</body>
+</html>

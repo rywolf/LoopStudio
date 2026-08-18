@@ -1,0 +1,27 @@
+# ---- Wolfy Projection Loop Studio: track the studio, not the 100GB of runtime around it ----
+# everything is ignored by default; whitelist what matters
+*
+!.gitignore
+!README.md
+
+# the studio itself
+!wolfy_ui/
+!wolfy_ui/**
+wolfy_ui/bin/
+wolfy_ui/preview/
+wolfy_ui/preview_sources.txt
+
+# launchers + preview config
+!run_dual_gpu.bat
+!run_nvidia_3090ti.bat
+!run_nvidia_a4000.bat
+!run_wolfy_ui.bat
+!.claude/
+!.claude/launch.json
+
+# graph workflows are copied into wolfy_ui/workflows/ (ComfyUI/ is its own repo)
+
+
+
+
+

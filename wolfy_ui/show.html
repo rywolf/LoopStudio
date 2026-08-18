@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>WOLFY SHOW</title>
+<style>
+  * { margin: 0; padding: 0; }
+  html, body { height: 100%; background: #000; overflow: hidden; cursor: none; }
+  video { position: absolute; inset: 0; width: 100vw; height: 100vh;
+    object-fit: contain; background: #000; opacity: 0; }
+  video.live { opacity: 1; }
+  #err {
+    position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%);
+    color: #dfe8ff; background: #0d1220dd; border: 1px solid #1d2a4a;
+    font: 13px "Segoe UI", system-ui, sans-serif; letter-spacing: 1px;
+    padding: 12px 20px; border-radius: 12px; text-align: center; white-space: nowrap;
+    display: none;
+  }
+</style>
+</head>
+<body>
+<video id="v0" muted loop playsinline></video>
+<video id="v1" muted loop playsinline></video>
+<div id="err"></div>
+<script>
+let playlist = { items: [], fade: 1.5 };
+try { playlist = JSON.parse(localStorage.getItem("wolfy_playlist")) || playlist; } catch {}
+const vids = [document.getElementById("v0"), document.getElementById("v1")];
+const err = document.getElementById("err");
+let idx = -1, cur = 0, timer = null, held = false;
+
+function sayErr(msg) { err.textContent = msg; err.style.display = msg ? "block" : "none"; }
+function fadeMs() { return Math.max(0, (playlist.fade ?? 1.5) * 1000); }
+vids.forEach(v => v.style.transition = `opacity ${fadeMs()}ms ease`);
+
+function play(i) {
+  if (!playlist.items.length) { sayErr("playlist is empty — build one in the studio"); return; }
+  idx = (i + playlist.items.length) % playlist.items.length;
+  const item = playlist.items[idx];
+  const nxt = 1 - cur;
+  const vin = vids[nxt], vout = vids[cur];
+  const swap = () => {
+    sayErr("");
+    vin.className = "live";
+    vout.className = "";
+    cur = nxt;
+    clearTimeout(timer);
+    if (!held) timer = setTimeout(() => play(idx + 1), Math.max(3, item.hold || 20) * 1000);
+    setTimeout(() => { try { vout.pause(); } catch {} }, fadeMs() + 100);
+    bstate();
+  };
+  const tryPlay = () => vin.play().then(swap).catch(() => {
+    sayErr("click anywhere to start playback");
+    addEventListener("pointerdown", () => vin.play().then(swap).catch(() => {}), { once: true });
+  });
+  vin.oncanplay = null;
+  vin.onerror = () => sayErr("cannot load " + item.name);
+  vin.src = item.url;
+  if (vin.readyState >= 3) tryPlay();
+  else vin.oncanplay = () => { vin.oncanplay = null; tryPlay(); };
+}
+function hold() {
+  held = !held;
+  clearTimeout(timer);
+  if (!held && idx >= 0) timer = setTimeout(() => play(idx + 1), (playlist.items[idx].hold || 20) * 1000);
+  bstate();
+}
+
+/* remote control from the studio's Show tab — via localStorage */
+function bstate() {
+  if (stopped) return;
+  try {
+    localStorage.setItem("wolfy_show_state", JSON.stringify({
+      idx, total: playlist.items.length, name: (playlist.items[idx] || {}).name || "", held, t: Date.now()
+    }));
+  } catch {}
+}
+let lastCmdT = Date.now(), stopped = false;
+function pollCmd() {
+  try {
+    const d = JSON.parse(localStorage.getItem("wolfy_show_cmd") || "null");
+    if (!d || !d.t || d.t <= lastCmdT) return;
+    lastCmdT = d.t;
+    if (d.cmd === "next") play(idx + 1);
+    else if (d.cmd === "prev") play(idx - 1);
+    else if (d.cmd === "hold") hold();
+    else if (String(d.cmd).startsWith("goto:")) play(parseInt(d.cmd.slice(5)) || 0);
+    else if (d.cmd === "stop") {
+      stopped = true;
+      clearTimeout(timer);
+      vids.forEach(v => { try { v.pause(); } catch {} v.className = ""; });
+      try { localStorage.setItem("wolfy_show_state", JSON.stringify({ stopped: true, t: Date.now() })); } catch {}
+      sayErr("show stopped — you can close this window");
+      window.close();
+    }
+  } catch {}
+}
+addEventListener("storage", e => { if (e.key === "wolfy_show_cmd") pollCmd(); });
+setInterval(pollCmd, 700);
+setInterval(bstate, 2000);
+
+/* keyboard backup + click fullscreen (no HUD — this window is a clean output surface) */
+addEventListener("click", () => {
+  document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
+});
+addEventListener("keydown", e => {
+  if (e.key === "f" || e.key === "F")
+    document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
+  else if (e.key === " ") { e.preventDefault(); hold(); }
+  else if (e.key === "ArrowRight") play(idx + 1);
+  else if (e.key === "ArrowLeft") play(idx - 1);
+});
+play(0);
+</script>
+</body>
+</html>
