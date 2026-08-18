@@ -118,6 +118,26 @@ def set_preview_list(names):
     return get_preview_list()
 
 
+def ndi_sweep():
+    """Active subnet sweep for NDI hosts; merges hits into the NDI direct-IP list so the
+    finder can see sources that mDNS never announces here. Returns hosts + sources found."""
+    known = [i.strip() for i in get_ndi_ips().split(",") if i.strip()]
+    try:
+        p = subprocess.run([PYTHON, os.path.join(UI_DIR, "ndi_scan.py")] + known,
+                           capture_output=True, text=True, timeout=90)
+        res = json.loads(p.stdout.strip().splitlines()[-1])
+    except Exception as e:
+        return {"error": "sweep failed: %s" % e, "hosts": [], "sources": []}
+    hits = res.get("hosts", [])
+    merged = list(dict.fromkeys(known + hits))
+    if merged != known:
+        set_ndi_ips(",".join(merged))
+    # re-run discovery now that the finder knows every host
+    res["sources"] = ndi_sources()
+    res["ips"] = ",".join(merged)
+    return res
+
+
 def ndi_sources():
     code = (
         "import time,json\n"
@@ -160,6 +180,8 @@ class Handler(SimpleHTTPRequestHandler):
         super().end_headers()
 
     def do_GET(self):
+        if self.path.startswith("/api/ndi_sweep"):
+            return self._json(ndi_sweep())
         if self.path.startswith("/api/ndi_sources"):
             return self._json({"sources": ndi_sources()})
         if self.path.startswith("/api/ndi_ips"):

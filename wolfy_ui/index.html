@@ -1167,19 +1167,30 @@ function extendFrom(url) {
 /* ------------- live stream capture ------------- */
 const CAPDURS = [ {name:"3 s", v:3}, {name:"5 s", v:5}, {name:"10 s", v:10}, {name:"20 s", v:20} ];
 sel.capdur = 1;
+/* active network sweep: probes every host on the local subnets for NDI, feeds hits to the
+   finder, returns every source. Slower than a plain list (~10s) but finds what mDNS can't. */
+async function ndiSweep() {
+  const j = await (await fetch("/api/ndi_sweep")).json();
+  if (j.error) throw new Error(j.error);
+  const ipsEl = document.getElementById("ndiIps");
+  if (ipsEl && j.ips !== undefined) ipsEl.value = j.ips;
+  return j;
+}
 async function refreshNdi() {
   const el = document.getElementById("capNdi");
-  el.innerHTML = '<option value="">scanning…</option>';
+  el.innerHTML = '<option value="">sweeping network…</option>';
   try {
-    const j = await (await fetch("/api/ndi_sources")).json();
+    const j = await ndiSweep();
     el.innerHTML = '<option value="">NDI sources…</option>';
     (j.sources || []).forEach(s => {
       const o = document.createElement("option");
       o.value = s; o.textContent = s;
       el.appendChild(o);
     });
-    if (!(j.sources || []).length) el.firstChild.textContent = "no NDI sources found";
-  } catch { el.innerHTML = '<option value="">NDI scan failed</option>'; }
+    const n = (j.sources || []).length, h = (j.hosts || []).length;
+    if (!n) el.firstChild.textContent = h ? `${h} NDI host(s) found, no sources yet` : "no NDI on the network";
+    toast(`NDI sweep: ${j.scanned || 0} addresses · ${h} NDI host(s) · ${n} source(s)`);
+  } catch (e) { el.innerHTML = '<option value="">NDI sweep failed</option>'; toast("⚠ " + e.message); }
 }
 document.getElementById("capNdi").addEventListener("change", ev => {
   if (ev.target.value) document.getElementById("capUrl").value = "ndi:" + ev.target.value;
@@ -1385,11 +1396,11 @@ async function toggleNdiMonPicker() {
   const p = document.getElementById("ndipick");
   if (p.style.display !== "none") { p.style.display = "none"; return; }
   p.style.display = "";
-  p.innerHTML = '<div class="dim">scanning NDI…</div>';
+  p.innerHTML = '<div class="dim">sweeping network for NDI…</div>';
   let sources = [];
-  try { sources = (await (await fetch("/api/ndi_sources")).json()).sources || []; } catch {}
+  try { sources = (await ndiSweep()).sources || []; } catch {}
   const avail = sources.filter(s => !NDIMON.includes(s));
-  p.innerHTML = avail.length ? "" : '<div class="dim">no new NDI sources found — set sender IPs in the capture panel</div>';
+  p.innerHTML = avail.length ? "" : '<div class="dim">no new NDI sources on the network</div>';
   avail.forEach(s => {
     const d = document.createElement("div");
     d.textContent = s;
@@ -1483,11 +1494,11 @@ async function toggleSrcAdd() {
       <button class="chip" style="flex:0" onclick="srcAddStream()">Add</button></div>`;
   document.getElementById("srclist").prepend(p);
   try {
-    const j = await (await fetch("/api/ndi_sources")).json();
+    const j = await ndiSweep();
     const sel_ = document.getElementById("srcNdiSel");
     if (!sel_) return;
     const avail = (j.sources || []).filter(s => !NDIMON.includes(s));
-    sel_.innerHTML = avail.length ? "" : '<option value="">no new NDI sources</option>';
+    sel_.innerHTML = avail.length ? "" : '<option value="">no new NDI sources on the network</option>';
     avail.forEach(s => { const o = document.createElement("option"); o.value = s; o.textContent = s; sel_.appendChild(o); });
   } catch {}
 }
