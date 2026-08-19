@@ -129,12 +129,12 @@ def ndi_sweep():
     except Exception as e:
         return {"error": "sweep failed: %s" % e, "hosts": [], "sources": []}
     hits = res.get("hosts", [])
-    merged = list(dict.fromkeys(known + hits))
-    if merged != known:
-        set_ndi_ips(",".join(merged))
-    # re-run discovery now that the finder knows every host
+    # Replace, don't accumulate: keep this run's live hosts (auto-prunes DHCP-stale IPs).
+    if set(hits) != set(known):
+        set_ndi_ips(",".join(hits))
+    # re-run discovery now that the finder knows every live host
     res["sources"] = ndi_sources()
-    res["ips"] = ",".join(merged)
+    res["ips"] = ",".join(hits)
     return res
 
 

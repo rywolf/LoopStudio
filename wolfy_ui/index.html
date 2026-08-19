@@ -353,7 +353,7 @@
             <select id="capNdi" style="flex:1;background:var(--panel2);border:1px solid var(--edge);color:var(--txt);border-radius:8px;padding:7px;font-size:12px;min-width:0">
               <option value="">NDI sources…</option>
             </select>
-            <div class="chip" onclick="refreshNdi()" title="re-scan the network for NDI sources">↻ NDI</div>
+            <div class="chip" id="ndiScanBtn" onclick="refreshNdi()" title="sweep the network for NDI cameras (~15s)">↻ NDI</div>
           </div>
           <div class="srcbar" style="margin-bottom:8px">
             <input type="text" id="ndiIps" spellcheck="false"
@@ -1167,14 +1167,33 @@ function extendFrom(url) {
 /* ------------- live stream capture ------------- */
 const CAPDURS = [ {name:"3 s", v:3}, {name:"5 s", v:5}, {name:"10 s", v:10}, {name:"20 s", v:20} ];
 sel.capdur = 1;
-/* active network sweep: probes every host on the local subnets for NDI, feeds hits to the
-   finder, returns every source. Slower than a plain list (~10s) but finds what mDNS can't. */
+/* active network sweep: probes ARP-neighbour /24s for NDI, feeds hits to the finder,
+   returns every source. ~15s, finds what mDNS can't and tracks DHCP-roaming cameras.
+   A single in-flight sweep is shared by all callers, with a live elapsed-time button. */
+let _sweepInFlight = null;
 async function ndiSweep() {
-  const j = await (await fetch("/api/ndi_sweep")).json();
-  if (j.error) throw new Error(j.error);
-  const ipsEl = document.getElementById("ndiIps");
-  if (ipsEl && j.ips !== undefined) ipsEl.value = j.ips;
-  return j;
+  if (_sweepInFlight) return _sweepInFlight;
+  const btn = document.getElementById("ndiScanBtn");
+  const t0 = Date.now();
+  let ticker = null;
+  if (btn) {
+    btn.classList.add("sel");
+    ticker = setInterval(() => { btn.textContent = "⋯ sweeping " + ((Date.now()-t0)/1000|0) + "s"; }, 250);
+  }
+  _sweepInFlight = (async () => {
+    try {
+      const ctl = AbortSignal.timeout ? AbortSignal.timeout(90000) : undefined;
+      const j = await (await fetch("/api/ndi_sweep", { signal: ctl })).json();
+      if (j.error) throw new Error(j.error);
+      const ipsEl = document.getElementById("ndiIps");
+      if (ipsEl && j.ips !== undefined) ipsEl.value = j.ips;
+      return j;
+    } finally {
+      if (btn) { clearInterval(ticker); btn.classList.remove("sel"); btn.textContent = "↻ NDI"; }
+      _sweepInFlight = null;
+    }
+  })();
+  return _sweepInFlight;
 }
 async function refreshNdi() {
   const el = document.getElementById("capNdi");
@@ -1187,9 +1206,9 @@ async function refreshNdi() {
       o.value = s; o.textContent = s;
       el.appendChild(o);
     });
-    const n = (j.sources || []).length, h = (j.hosts || []).length;
+    const n = (j.sources || []).length, h = (j.hosts || []).length, c = (j.cameras || []).length;
     if (!n) el.firstChild.textContent = h ? `${h} NDI host(s) found, no sources yet` : "no NDI on the network";
-    toast(`NDI sweep: ${j.scanned || 0} addresses · ${h} NDI host(s) · ${n} source(s)`);
+    toast(`NDI sweep: ${j.scanned || 0} addresses · ${c} camera MAC(s) · ${n} source(s)`);
   } catch (e) { el.innerHTML = '<option value="">NDI sweep failed</option>'; toast("⚠ " + e.message); }
 }
 document.getElementById("capNdi").addEventListener("change", ev => {
