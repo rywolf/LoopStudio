@@ -15,6 +15,8 @@ URL forms for /api/capture:
 """
 import json
 import os
+import socket
+import struct as _struct
 import subprocess
 import sys
 import time
@@ -89,6 +91,41 @@ def set_ndi_ips(ips):
     cfg.setdefault("ndi", {}).setdefault("networks", {})["ips"] = ips
     json.dump(cfg, open(NDI_CONFIG, "w"), indent=2)
     return ips
+
+
+RESOLUME_HOST = "127.0.0.1"
+RESOLUME_PORT = 7000   # Resolume OSC input (Preferences > OSC > Incoming port)
+
+
+def _osc_pad(b):
+    """OSC strings are null-terminated and padded to a 4-byte boundary."""
+    return b + b"\x00" * (4 - (len(b) % 4))
+
+
+def _osc_msg(addr, args):
+    out = _osc_pad(addr.encode())
+    tags = "," + "".join("i" if isinstance(a, int) else "f" if isinstance(a, float) else "s" for a in args)
+    out += _osc_pad(tags.encode())
+    for a in args:
+        if isinstance(a, int):
+            out += _struct.pack(">i", a)
+        elif isinstance(a, float):
+            out += _struct.pack(">f", a)
+        else:
+            out += _osc_pad(str(a).encode())
+    return out
+
+
+def resolume_osc(addr, args):
+    """Fire one OSC message at Resolume. Fire-and-forget UDP."""
+    if not addr.startswith("/"):
+        raise ValueError("OSC address must start with /")
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        s.sendto(_osc_msg(addr, args), (RESOLUME_HOST, RESOLUME_PORT))
+    finally:
+        s.close()
+    return {"ok": True, "addr": addr, "args": args}
 
 
 PREVIEW_LIST = os.path.join(UI_DIR, "preview_sources.txt")
@@ -203,6 +240,13 @@ class Handler(SimpleHTTPRequestHandler):
                 n = int(self.headers.get("Content-Length", 0))
                 req = json.loads(self.rfile.read(n) or "{}")
                 return self._json({"ok": True, "ips": set_ndi_ips(str(req.get("ips", "")).strip())})
+            except Exception as e:
+                return self._json({"error": str(e)}, 400)
+        if self.path.startswith("/api/resolume"):
+            try:
+                n = int(self.headers.get("Content-Length", 0))
+                req = json.loads(self.rfile.read(n) or "{}")
+                return self._json(resolume_osc(str(req.get("addr", "")), list(req.get("args", []))))
             except Exception as e:
                 return self._json({"error": str(e)}, 400)
         if self.path.startswith("/api/capture"):

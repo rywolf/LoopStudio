@@ -429,6 +429,18 @@
           The player window goes on the projector display (press <b>F</b> there for fullscreen);
           these controls drive it remotely from this screen.
         </p>
+
+        <h3 style="margin-top:18px">Resolume <span id="resoDot" style="text-transform:none;letter-spacing:0;color:var(--dim)">— OSC → :7000</span></h3>
+        <div class="chips" id="resoCols"></div>
+        <div class="chips" style="margin-top:8px">
+          <div class="chip" onclick="resoOsc('/composition/disconnectall',[1])">⊘ Clear all</div>
+          <div class="chip" id="resoLinkChip" onclick="toggleResoLink()" title="fire the matching Resolume column whenever the show advances">⛓ Link to playlist</div>
+        </div>
+        <p style="font-size:11px;color:var(--dim);margin-top:8px">
+          Triggers Resolume composition columns over OSC (no mapping needed — uses Resolume's
+          standard address space). <b>Link to playlist</b> fires column N when show clip N plays,
+          so Wolfy's transport drives your Resolume comp. Enable OSC input in Resolume: Preferences → OSC.
+        </p>
       </div>
 
       <div class="sect" id="sectModel">
@@ -859,7 +871,7 @@ function setMode(m) {
   if (m === "animate") loadImages();
   if (m === "restyle") chips("v2vStrength", V2V, "v2v", v => v.name);
   if (m === "upscale") chips("upTarget", HDT, "hd", t => t.name);
-  if (m === "show") { renderPlaylist(); loadShowPicker(); }
+  if (m === "show") { renderPlaylist(); loadShowPicker(); buildResoCols(); }
 }
 const V2V = [ {name:"Subtle", d:0.35}, {name:"Medium", d:0.55}, {name:"Strong", d:0.75}, {name:"Rebuild", d:0.9} ];
 sel.v2v = 1;
@@ -1014,6 +1026,41 @@ async function loadShowPicker() {
     box.appendChild(d);
   });
 }
+/* ------------- Resolume OSC control ------------- */
+let resoLink = false;
+async function resoOsc(addr, args) {
+  try {
+    const r = await fetch("/api/resolume", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ addr, args: args || [] }) });
+    const j = await r.json();
+    if (j.error) throw new Error(j.error);
+    const dot = document.getElementById("resoDot");
+    if (dot) { dot.style.color = "var(--ok)"; dot.textContent = "— sent " + addr.split("/").pop(); }
+    return true;
+  } catch (e) {
+    const dot = document.getElementById("resoDot");
+    if (dot) { dot.style.color = "var(--err)"; dot.textContent = "— OSC failed"; }
+    return false;
+  }
+}
+function resoTriggerColumn(n) { return resoOsc(`/composition/columns/${n}/connect`, [1]); }
+function buildResoCols() {
+  const box = document.getElementById("resoCols");
+  if (!box) return;
+  box.innerHTML = "";
+  for (let i = 1; i <= 8; i++) {
+    const c = document.createElement("div");
+    c.className = "chip"; c.textContent = i; c.title = "trigger Resolume column " + i;
+    c.onclick = () => resoTriggerColumn(i);
+    box.appendChild(c);
+  }
+}
+function toggleResoLink() {
+  resoLink = !resoLink;
+  document.getElementById("resoLinkChip").className = "chip" + (resoLink ? " sel" : "");
+  toast(resoLink ? "Resolume linked — show clips now trigger matching columns" : "Resolume link off");
+}
+
 function startShow() {
   if (!PL.items.length) return toast("Playlist is empty — add loops from the gallery first.");
   PL.fade = FADES[sel.fade].v;
@@ -1069,7 +1116,10 @@ function pollShowState() {
       `clip <b style="color:var(--txt)">${d.idx + 1}/${d.total}</b> · ${d.name}`;
     document.getElementById("holdChip").textContent = d.held ? "▶ Resume" : "⏸ Hold";
     document.getElementById("showBtn").innerHTML = "■&nbsp;&nbsp;STOP SHOW";
-    if (d.idx !== lastShownIdx) markPlaying(d.idx);
+    if (d.idx !== lastShownIdx) {
+      markPlaying(d.idx);
+      if (resoLink && d.idx >= 0) resoTriggerColumn(d.idx + 1);   // clip N → Resolume column N
+    }
   } else if (showSeenAt) {
     st.innerHTML = 'player closed or not responding — press <b style="color:var(--txt)">START SHOW</b>';
     showSeenAt = 0;
