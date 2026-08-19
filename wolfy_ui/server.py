@@ -155,6 +155,24 @@ def set_preview_list(names):
     return get_preview_list()
 
 
+def scan_video():
+    """Broad video-source discovery: NDI + RTSP + ONVIF + RTMP + HTTP cameras.
+    Merges the NDI finder's real source names with the multi-protocol IP scan."""
+    known = [i.strip() for i in get_ndi_ips().split(",") if i.strip()]
+    try:
+        p = subprocess.run([PYTHON, os.path.join(UI_DIR, "scan_video.py")] + known,
+                           capture_output=True, text=True, timeout=120)
+        res = json.loads(p.stdout.strip().splitlines()[-1])
+    except Exception as e:
+        return {"error": "video scan failed: %s" % e, "sources": [], "ndi": []}
+    # feed any NDI hosts found back into the direct-IP list so the finder keeps them
+    ndi_hosts = [s["ip"] for s in res.get("sources", []) if "NDI" in s.get("kinds", [])]
+    if ndi_hosts and set(ndi_hosts) - set(known):
+        set_ndi_ips(",".join(dict.fromkeys(known + ndi_hosts)))
+    res["ndi"] = res.pop("ndi_names", [])
+    return res
+
+
 def ndi_sweep():
     """Active subnet sweep for NDI hosts; merges hits into the NDI direct-IP list so the
     finder can see sources that mDNS never announces here. Returns hosts + sources found."""
@@ -217,6 +235,8 @@ class Handler(SimpleHTTPRequestHandler):
         super().end_headers()
 
     def do_GET(self):
+        if self.path.startswith("/api/scan_video"):
+            return self._json(scan_video())
         if self.path.startswith("/api/ndi_sweep"):
             return self._json(ndi_sweep())
         if self.path.startswith("/api/ndi_sources"):

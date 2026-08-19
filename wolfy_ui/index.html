@@ -1554,22 +1554,70 @@ async function toggleSrcAdd() {
   p = document.createElement("div");
   p.className = "srcadd"; p.id = "srcadd";
   p.innerHTML = `
-    <div style="font-size:11px;color:var(--dim);letter-spacing:2px">NDI</div>
-    <div class="row"><select id="srcNdiSel"><option value="">scanning…</option></select>
+    <div class="row"><button class="chip" style="flex:0" id="srcScanBtn" onclick="srcScanNetwork()" title="find NDI, RTSP, ONVIF, RTMP & HTTP cameras on the network">🔍 Scan network</button>
+      <span id="srcScanInfo" style="font-size:11px;color:var(--dim);align-self:center"></span></div>
+    <div id="srcFound" style="display:grid;gap:4px"></div>
+    <div style="font-size:11px;color:var(--dim);letter-spacing:2px;margin-top:4px">NDI</div>
+    <div class="row"><select id="srcNdiSel"><option value="">tap Scan network…</option></select>
       <button class="chip" style="flex:0" onclick="srcAddNdi()">Add</button></div>
-    <div style="font-size:11px;color:var(--dim);letter-spacing:2px;margin-top:4px">STREAM</div>
+    <div style="font-size:11px;color:var(--dim);letter-spacing:2px;margin-top:4px">MANUAL STREAM</div>
     <input id="srcUrl" placeholder="rtsp:// · rtmp:// · srt:// · 'listen' · 'srt-listen'" spellcheck="false">
     <div class="row"><input id="srcName" placeholder="label (optional)">
       <button class="chip" style="flex:0" onclick="srcAddStream()">Add</button></div>`;
   document.getElementById("srclist").prepend(p);
+}
+/* full multi-protocol network scan — populates the discovered-devices list + NDI dropdown */
+async function srcScanNetwork() {
+  const btn = document.getElementById("srcScanBtn");
+  const info = document.getElementById("srcScanInfo");
+  const found = document.getElementById("srcFound");
+  if (!btn) return;
+  const t0 = Date.now();
+  const tick = setInterval(() => { if (info) info.textContent = "scanning… " + ((Date.now()-t0)/1000|0) + "s"; }, 250);
+  btn.classList.add("sel");
   try {
-    const j = await ndiSweep();
+    const j = await (await fetch("/api/scan_video", { signal: AbortSignal.timeout ? AbortSignal.timeout(130000) : undefined })).json();
+    if (j.error) throw new Error(j.error);
+    // NDI dropdown from resolved finder names
     const sel_ = document.getElementById("srcNdiSel");
-    if (!sel_) return;
-    const avail = (j.sources || []).filter(s => !NDIMON.includes(s));
-    sel_.innerHTML = avail.length ? "" : '<option value="">no new NDI sources on the network</option>';
-    avail.forEach(s => { const o = document.createElement("option"); o.value = s; o.textContent = s; sel_.appendChild(o); });
-  } catch {}
+    if (sel_) {
+      const avail = (j.ndi || []).filter(s => !NDIMON.includes(s));
+      sel_.innerHTML = avail.length ? "" : '<option value="">no new NDI sources</option>';
+      avail.forEach(s => { const o = document.createElement("option"); o.value = s; o.textContent = s; sel_.appendChild(o); });
+    }
+    // typed IP sources (RTSP/ONVIF/RTMP/HTTP) as one-tap adds
+    const srcs = (j.sources || []).filter(s => s.kinds.some(k => k !== "NDI"));
+    if (found) {
+      found.innerHTML = srcs.length ? "" : '<div style="font-size:11px;color:var(--dim)">no non-NDI cameras found</div>';
+      srcs.forEach(s => {
+        const kind = s.kinds.find(k => k !== "NDI") || s.kinds[0];
+        const d = document.createElement("div");
+        d.className = "row";
+        const label = document.createElement("div");
+        label.style.cssText = "flex:1;min-width:0;font-size:11px;color:var(--txt);overflow:hidden;text-overflow:ellipsis;white-space:nowrap";
+        label.innerHTML = `<b style="color:var(--cyan)">${s.kinds.join("·")}</b> ${s.ip}` +
+          (s.auth ? ' <span style="color:var(--gold)">🔒login</span>' : "") +
+          (s.note ? ` <span style="color:var(--dim)">${s.note}</span>` : "");
+        const add = document.createElement("button");
+        add.className = "chip"; add.style.flex = "0"; add.textContent = "Add";
+        add.onclick = () => {
+          const url = s.auth && s.url.startsWith("rtsp")
+            ? s.url.replace("rtsp://", "rtsp://USER:PASS@") : s.url;
+          STREAMS.push({ url, name: `${kind} ${s.ip}`, kind });
+          saveStreams();
+          if (s.auth) toast("Added — edit USER:PASS in the source URL for this login-protected camera");
+        };
+        d.appendChild(label); d.appendChild(add);
+        found.appendChild(d);
+      });
+    }
+    if (info) info.textContent = `${(j.ndi||[]).length} NDI · ${srcs.length} other · ${j.scanned||0} scanned`;
+  } catch (e) {
+    if (info) info.textContent = "scan failed";
+    toast("⚠ " + e.message);
+  } finally {
+    clearInterval(tick); btn.classList.remove("sel");
+  }
 }
 function srcAddNdi() {
   const v = (document.getElementById("srcNdiSel") || {}).value;
