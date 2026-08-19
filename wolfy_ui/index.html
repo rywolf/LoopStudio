@@ -45,6 +45,18 @@
     user-select: none;
   }
   .logo small { display:block; font-size: 9px; letter-spacing: 4px; color: var(--dim); -webkit-text-fill-color: var(--dim); }
+
+  /* program preview monitor (upper-left) */
+  .program { position: relative; width: 150px; height: 84px; border: 1px solid var(--edge);
+    border-radius: 8px; overflow: hidden; background: #000; cursor: pointer; flex: none; }
+  .program video { width: 100%; height: 100%; object-fit: contain; display: block; background: #000; }
+  .program .tag { position: absolute; top: 5px; left: 6px; font-size: 9px; letter-spacing: 2px;
+    padding: 2px 6px; border-radius: 4px; background: #000b; color: var(--dim); }
+  .program.live .tag { color: #fff; background: #d22; }
+  .program.held .tag { color: #071018; background: var(--gold); }
+  .program .nm { position: absolute; left: 0; right: 0; bottom: 0; font-size: 9px; padding: 2px 6px;
+    background: #000a; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .program:hover { border-color: var(--cyan); }
   .spacer { flex: 1; }
   .engine { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--dim);
     padding: 6px 12px; border: 1px solid var(--edge); border-radius: 999px; background: var(--panel); }
@@ -312,6 +324,11 @@
 <div class="app">
   <header>
     <div class="logo">WOLFY<small>PROJECTION LOOP STUDIO</small></div>
+    <div class="program" id="program" title="what the Show is sending to the projector — click to open the show controls">
+      <video id="progVid" muted loop playsinline></video>
+      <span class="tag" id="progTag">PREVIEW</span>
+      <span class="nm" id="progNm">idle</span>
+    </div>
     <div class="spacer"></div>
     <div class="ndimon" id="ndimon">
       <div class="ndiadd" onclick="toggleNdiMonPicker()" title="add an NDI preview monitor">📡＋</div>
@@ -1096,6 +1113,26 @@ function showCmd(c) {
   setTimeout(pollShowState, 400);
 }
 let stopIssuedAt = 0;
+function setProgram(state, name, held) {
+  const box = document.getElementById("program"), vid = document.getElementById("progVid");
+  const tag = document.getElementById("progTag"), nm = document.getElementById("progNm");
+  if (!box) return;
+  box.className = "program" + (state === "live" ? (held ? " held" : " live") : "");
+  if (state === "live") {
+    tag.textContent = held ? "HELD" : "● ON AIR";
+    nm.textContent = name || "";
+    const url = LOOPS_DIR + encodeURIComponent(name);
+    if (vid.dataset.nm !== name) {
+      vid.dataset.nm = name; vid.src = url; vid.play().catch(() => {});
+    }
+    if (held) { try { vid.pause(); } catch {} } else if (vid.paused) vid.play().catch(() => {});
+  } else {
+    tag.textContent = "PREVIEW";
+    nm.textContent = state === "stopped" ? "show stopped" : "idle — no show running";
+    if (vid.src) { try { vid.pause(); } catch {} vid.removeAttribute("src"); vid.dataset.nm = ""; vid.load(); }
+  }
+}
+
 function pollShowState() {
   let d = null;
   try { d = JSON.parse(localStorage.getItem("wolfy_show_state") || "null"); } catch {}
@@ -1106,6 +1143,7 @@ function pollShowState() {
       st.textContent = "show stopped";
       document.getElementById("showBtn").innerHTML = "▦&nbsp;&nbsp;START SHOW";
       markPlaying(-1);
+      setProgram("stopped");
     }
     return;
   }
@@ -1116,6 +1154,7 @@ function pollShowState() {
       `clip <b style="color:var(--txt)">${d.idx + 1}/${d.total}</b> · ${d.name}`;
     document.getElementById("holdChip").textContent = d.held ? "▶ Resume" : "⏸ Hold";
     document.getElementById("showBtn").innerHTML = "■&nbsp;&nbsp;STOP SHOW";
+    setProgram("live", d.name, d.held);
     if (d.idx !== lastShownIdx) {
       markPlaying(d.idx);
       if (resoLink && d.idx >= 0) resoTriggerColumn(d.idx + 1);   // clip N → Resolume column N
@@ -1125,8 +1164,10 @@ function pollShowState() {
     showSeenAt = 0;
     document.getElementById("showBtn").innerHTML = "▦&nbsp;&nbsp;START SHOW";
     markPlaying(-1);
+    setProgram("idle");
   }
 }
+document.getElementById("program").onclick = () => setMode("show");
 addEventListener("storage", e => { if (e.key === "wolfy_show_state") pollShowState(); });
 setInterval(pollShowState, 2000);
 function toggleMerge() {
