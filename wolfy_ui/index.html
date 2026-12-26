@@ -447,18 +447,34 @@
           these controls drive it remotely from this screen.
         </p>
 
-        <h3 style="margin-top:18px">NDI output <span id="ndiOutDot" style="text-transform:none;letter-spacing:0;color:var(--dim)">— off</span></h3>
+        <h3 style="margin-top:18px">Output <span id="ndiOutDot" style="text-transform:none;letter-spacing:0;color:var(--dim)">— off</span></h3>
         <div class="chips">
-          <div class="chip" id="ndiOutChip" onclick="toggleNdiOut()" title="send this playlist to the network as an NDI source">📡 Broadcast NDI</div>
+          <div class="chip" id="outNdiChip" onclick="toggleOutTarget('ndi')" title="send to the network as the NDI source WOLFY SHOW">📡 NDI</div>
+          <div class="chip" id="outDispChip" onclick="toggleOutTarget('display')" title="fill one of this PC's display outputs">🖥 Display</div>
+          <div class="chip" id="outAudioChip" onclick="toggleOutTarget('audio')" title="send the clips' sound with the NDI picture">🔊 Audio</div>
+        </div>
+        <div class="samp" id="outDispRow" style="display:none;margin-top:8px">
+          <div style="display:flex;gap:6px">
+            <select id="outDispSel" onchange="outDisplayPicked()" title="which graphics-card output to fill"></select>
+            <div class="chip" style="flex:0" onclick="loadOutputs(true)" title="look for displays again">↻</div>
+          </div>
         </div>
         <div class="row2" style="margin-top:10px">
           <div><h3>Size</h3><div class="chips" id="ndiSizes"></div></div>
           <div><h3>Frame rate</h3><div class="chips" id="ndiRates"></div></div>
         </div>
+        <div id="outLevelRow" style="display:none;margin-top:10px">
+          <h3>Audio level</h3><div class="chips" id="outLevels"></div>
+        </div>
+        <div class="chips" style="margin-top:12px">
+          <div class="chip" id="ndiOutChip" onclick="toggleNdiOut()" title="start or stop sending this playlist to the outputs above">▶ Start output</div>
+        </div>
         <p style="font-size:11px;color:var(--dim);margin-top:8px">
-          Plays this playlist out as the NDI source <b style="color:var(--txt)">WOLFY SHOW</b>, with the same
-          holds and crossfade, letterboxed to the size above. No player window needed: Prev / Hold / Next
-          drive it directly. If the player window is also running, NDI follows it.
+          Plays this playlist straight out of this PC, with the same holds and crossfade, letterboxed to the
+          size above. <b style="color:var(--txt)">NDI</b> is the source WOLFY SHOW on the network.
+          <b style="color:var(--txt)">Display</b> fills one graphics-card output (double-click that screen to
+          close it). No player window needed: Prev / Hold / Next drive it directly. If the player window is
+          also running, the output follows it.
         </p>
 
         <h3 style="margin-top:18px">Resolume <span id="resoDot" style="text-transform:none;letter-spacing:0;color:var(--dim)">— OSC → :7000</span></h3>
@@ -1189,16 +1205,27 @@ document.getElementById("program").onclick = () => setMode("show");
 addEventListener("storage", e => { if (e.key === "wolfy_show_state") pollShowState(); });
 setInterval(pollShowState, 2000);
 
-/* ------------- NDI show output (server-side player: ndi_send.py, via /api/ndi_out) ------------- */
-const NDI_SIZES = [ {name:"720p", v:"720p", h:720}, {name:"1080p", v:"1080p", h:1080}, {name:"4K", v:"4k", h:2160} ];
+/* ------------- Show output (server-side player: ndi_send.py, via /api/ndi_out) ------------- */
+const NDI_SIZES = [ {name:"720p", v:"720p", h:720}, {name:"1080p", v:"1080p", h:1080}, {name:"4K", v:"4k", h:2160},
+                    {name:"Display", v:"display", h:0, d:"the chosen display's own resolution, pixel for pixel"} ];
 const NDI_RATES = [ {name:"24", v:24}, {name:"30", v:30}, {name:"60", v:60} ];
+const OUT_LEVELS = [ {name:"NDI standard", v:"smpte", d:"full scale goes out 20 dB up, as NDI's own tools and hardware converters expect"},
+                     {name:"−20 dB", v:"raw", d:"for receivers that treat 1.0 as full scale and hear the standard level too hot"} ];
 var ndiOut = { running: false }, ndiBusy = false, ndiDrove = false;
-sel.ndiSize = 1; sel.ndiRate = 1;
+var outCfg = { ndi: true, display: false, displayId: "", audio: false }, outDisplays = null, outSynced = false;
+sel.ndiSize = 1; sel.ndiRate = 1; sel.outLevel = 0;
 try {
   const o = JSON.parse(localStorage.getItem("wolfy_ndi_out") || "{}");
   if (NDI_SIZES[o.size]) sel.ndiSize = +o.size;
   if (NDI_RATES[o.rate]) sel.ndiRate = +o.rate;
+  if (OUT_LEVELS[o.level]) sel.outLevel = +o.level;
+  for (const k of ["ndi", "display", "audio"]) if (typeof o[k] === "boolean") outCfg[k] = o[k];
+  if (typeof o.displayId === "string") outCfg.displayId = o.displayId;
 } catch {}
+function saveOutCfg() {
+  try { localStorage.setItem("wolfy_ndi_out", JSON.stringify({ size: sel.ndiSize, rate: sel.ndiRate,
+    level: sel.outLevel, ...outCfg })); } catch {}
+}
 function windowShowLive() { return !!showSeenAt && Date.now() - showSeenAt < 6000; }
 async function ndiApi(body) {
   const r = await fetch("/api/ndi_out", { method: "POST", headers: { "Content-Type": "application/json" },
@@ -1209,7 +1236,9 @@ async function ndiApi(body) {
 }
 function ndiPayload() {
   return { items: PL.items.map(it => ({ name: it.name, url: it.url, hold: it.hold })), fade: FADES[sel.fade].v,
-           size: NDI_SIZES[sel.ndiSize].v, fps: NDI_RATES[sel.ndiRate].v };
+           size: NDI_SIZES[sel.ndiSize].v, fps: NDI_RATES[sel.ndiRate].v,
+           ndi: outCfg.ndi, display: outCfg.display ? outCfg.displayId : null,
+           audio: outCfg.audio && outCfg.ndi, audio_ref: OUT_LEVELS[sel.outLevel].v };
 }
 function ndiSend(body) {                       // fire-and-forget transport / sync messages
   if (!ndiOut.running || ndiBusy) return;
@@ -1218,12 +1247,16 @@ function ndiSend(body) {                       // fire-and-forget transport / sy
 function ndiPushPlaylist() { ndiSend({ cmd: "load", ...ndiPayload() }); }
 async function ndiStart() {
   if (ndiBusy) return;
-  if (!PL.items.length) return toast("Playlist is empty — add loops from the gallery first.");
+  if (!PL.items.length) return toast("Playlist is empty. Add loops from the gallery first.");
+  if (!outCfg.ndi && !outCfg.display) return toast("Pick where to send it first: NDI, Display, or both.");
+  if (outCfg.display && !outCfg.displayId) return toast("Pick which display to fill first.");
   ndiBusy = true; renderNdiOut();
   try {
     ndiOut = await ndiApi({ cmd: "start", ...ndiPayload() });
-    toast("📡 NDI on air as “" + ndiOut.source + "”");
-  } catch (e) { toast("⚠ NDI output: " + e.message); }
+    const to = [ndiOut.ndi ? "NDI “" + ndiOut.source + "”" : "", ndiOut.display ? "the display" : ""].filter(Boolean);
+    toast("▶ Output on air: " + to.join(" + "));
+    if (ndiOut.display && ndiOut.display.error) toast("⚠ Display output: " + ndiOut.display.error);
+  } catch (e) { toast("⚠ Output: " + e.message); }
   ndiBusy = false; renderNdiOut();
 }
 async function toggleNdiOut() {
@@ -1233,45 +1266,97 @@ async function toggleNdiOut() {
   try { ndiOut = await ndiApi({ cmd: "stop" }); } catch {}
   ndiBusy = false; renderNdiOut();
 }
-function ndiChips(elId, items, key) {
+function outChanged() {                        // a setting changed: remember it; if on air, rebuild the output
+  saveOutCfg();
+  renderOutCfg();
+  if (ndiOut.running) ndiStart();
+}
+function toggleOutTarget(k) {
+  if (ndiBusy) return;
+  if (k === "display" && !outCfg.display) {
+    if (outDisplays && !outDisplays.length)
+      return toast("No display outputs found. The display output needs the Studio server running on Windows.");
+    if (!outCfg.displayId && outDisplays && outDisplays.length)   // first pick: a screen that is not the main one
+      outCfg.displayId = (outDisplays.find(d => !d.primary) || outDisplays[0]).id;
+  }
+  if (k === "audio" && !outCfg.ndi && !outCfg.audio) return toast("Audio goes out with NDI. Turn NDI on first.");
+  outCfg[k] = !outCfg[k];
+  if (!outCfg.ndi && !outCfg.display) { outCfg[k] = true; return toast("At least one of NDI or Display has to stay on."); }
+  if (!outCfg.display && NDI_SIZES[sel.ndiSize].v === "display") sel.ndiSize = 1;
+  outChanged();
+}
+function outDisplayPicked() {
+  outCfg.displayId = document.getElementById("outDispSel").value;
+  outChanged();
+}
+async function loadOutputs(say) {
+  try {
+    const j = await (await fetch("/api/outputs", { cache: "no-store" })).json();
+    outDisplays = j.displays || [];
+  } catch { outDisplays = []; }
+  if (outCfg.displayId && !outDisplays.some(d => d.id === outCfg.displayId)) outCfg.displayId = "";
+  renderOutCfg();
+  if (say) toast(outDisplays.length + " display output" + (outDisplays.length === 1 ? "" : "s") + " found");
+}
+function ndiChips(elId, items, key, hide) {
   const el = document.getElementById(elId);
   el.innerHTML = "";
   items.forEach((it, i) => {
+    if (hide && hide(it)) return;
     const c = document.createElement("div");
     c.className = "chip" + (sel[key] === i ? " sel" : "");
     c.textContent = it.name;
+    c.title = it.d || "";
     c.onclick = () => {
       if (sel[key] === i || ndiBusy) return;
       sel[key] = i;
-      try { localStorage.setItem("wolfy_ndi_out", JSON.stringify({ size: sel.ndiSize, rate: sel.ndiRate })); } catch {}
-      ndiChips(elId, items, key);
-      if (ndiOut.running) ndiStart();          // new size / rate: the stream is rebuilt
+      outChanged();
     };
     el.appendChild(c);
   });
+}
+function renderOutCfg() {
+  document.getElementById("outNdiChip").className = "chip" + (outCfg.ndi ? " sel" : "");
+  document.getElementById("outDispChip").className = "chip" + (outCfg.display ? " sel" : "");
+  document.getElementById("outAudioChip").className = "chip" + (outCfg.audio && outCfg.ndi ? " sel" : "");
+  document.getElementById("outDispRow").style.display = outCfg.display ? "" : "none";
+  document.getElementById("outLevelRow").style.display = outCfg.audio && outCfg.ndi ? "" : "none";
+  const ds = document.getElementById("outDispSel");
+  ds.innerHTML = "";
+  (outDisplays || []).forEach(d => {
+    const o = document.createElement("option");
+    o.value = d.id; o.textContent = d.name;
+    ds.appendChild(o);
+  });
+  if (outCfg.displayId) ds.value = outCfg.displayId;
+  ndiChips("ndiSizes", NDI_SIZES, "ndiSize", z => z.v === "display" && !outCfg.display);
+  ndiChips("ndiRates", NDI_RATES, "ndiRate");
+  ndiChips("outLevels", OUT_LEVELS, "outLevel");
 }
 function renderNdiOut() {
   const chip = document.getElementById("ndiOutChip"), dot = document.getElementById("ndiOutDot");
   if (!chip) return;
   const on = !!ndiOut.running;
   chip.className = "chip" + (on ? " sel" : "");
-  chip.textContent = ndiBusy ? "📡 working…" : on ? "■ Stop NDI" : "📡 Broadcast NDI";
+  chip.textContent = ndiBusy ? "… working" : on ? "■ Stop output" : "▶ Start output";
   if (on) {
-    const si = NDI_SIZES.findIndex(z => z.h === ndiOut.h), ri = NDI_RATES.findIndex(z => z.v === ndiOut.fps);
-    if (!ndiBusy && si >= 0 && si !== sel.ndiSize) { sel.ndiSize = si; ndiChips("ndiSizes", NDI_SIZES, "ndiSize"); }
-    if (!ndiBusy && ri >= 0 && ri !== sel.ndiRate) { sel.ndiRate = ri; ndiChips("ndiRates", NDI_RATES, "ndiRate"); }
-    const n = ndiOut.connections || 0;
-    dot.style.color = ndiOut.error ? "var(--err)" : "var(--ok)";
-    dot.textContent = `— on air · ${ndiOut.h}p${ndiOut.fps} · ${n} receiver${n === 1 ? "" : "s"}` +
-      (ndiOut.error ? " · " + ndiOut.error : "");
+    const dsp = ndiOut.display, n = ndiOut.connections || 0;
+    const bad = ndiOut.error || (dsp && (dsp.error || !dsp.open ? (dsp.error || "display closed") : ""));
+    const parts = ["on air"];
+    if (ndiOut.ndi !== false) parts.push(`NDI · ${n} receiver${n === 1 ? "" : "s"}`);
+    if (dsp) parts.push(dsp.open ? "display" : "display closed");
+    parts.push(`${ndiOut.w}×${ndiOut.h} @ ${ndiOut.rate ? Math.round(ndiOut.rate) : ndiOut.fps} fps`);
+    if (ndiOut.audio) parts.push(ndiOut.clip_audio === false ? "audio on (this clip is silent)" : "audio");
+    dot.style.color = bad ? "var(--err)" : "var(--ok)";
+    dot.textContent = "— " + parts.join(" · ") + (bad ? " · " + bad : "");
   } else { dot.style.color = "var(--dim)"; dot.textContent = "— off"; }
   if (windowShowLive()) return;                // the player window owns the transport display
-  // no player window: the NDI player is the show, so mirror it into the transport + header monitor
+  // no player window: the output engine is the show, so mirror it into the transport + header monitor
   const st = document.getElementById("showState");
   if (on && ndiOut.idx >= 0) {
     ndiDrove = true;
     st.innerHTML = (ndiOut.held ? '<b style="color:var(--gold)">HELD</b> · ' : "") +
-      `NDI · clip <b style="color:var(--txt)">${ndiOut.idx + 1}/${ndiOut.total}</b> · ${ndiOut.name}`;
+      `output · clip <b style="color:var(--txt)">${ndiOut.idx + 1}/${ndiOut.total}</b> · ${ndiOut.name}`;
     document.getElementById("holdChip").textContent = ndiOut.held ? "▶ Resume" : "⏸ Hold";
     setProgram("live", ndiOut.name, ndiOut.held);
     if (ndiOut.idx !== lastShownIdx) {
@@ -1292,12 +1377,17 @@ async function pollNdiOut() {
   try { j = await (await fetch("/api/ndi_out", { cache: "no-store" })).json(); } catch { j = { running: false }; }
   if (ndiBusy) return;
   ndiOut = j;
+  if (ndiOut.running && !outSynced) {          // page opened while already on air: show what is really running
+    outCfg.ndi = ndiOut.ndi !== false; outCfg.display = !!ndiOut.display; outCfg.audio = !!ndiOut.audio;
+    renderOutCfg();
+  }
+  outSynced = true;
   if (ndiOut.running && Math.abs((ndiOut.fade ?? 0) - FADES[sel.fade].v) > 0.01)
     ndiSend({ cmd: "fade", fade: FADES[sel.fade].v });
   renderNdiOut();
 }
-ndiChips("ndiSizes", NDI_SIZES, "ndiSize");
-ndiChips("ndiRates", NDI_RATES, "ndiRate");
+renderOutCfg();
+loadOutputs(false);
 setInterval(pollNdiOut, 2000);
 pollNdiOut();
 function toggleMerge() {

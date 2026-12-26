@@ -4,9 +4,12 @@ Serves the install root on 127.0.0.1:8888 (UI at /wolfy_ui/, gallery at /ComfyUI
 and adds:
   GET  /api/ndi_sources           -> {"sources": [names]}
   POST /api/capture               -> {"url": "...", "seconds": N} => {"ok": true, "filename": "cap_*.mp4"} | {"error": "..."}
-  GET  /api/ndi_out               -> NDI show output status ({"running": false} when off)
-  POST /api/ndi_out               -> {"cmd": "start", "items": [{name, url, hold}], "fade": s, "size": "1080p", "fps": 30}
+  GET  /api/ndi_out               -> show output status ({"running": false} when off)
+  POST /api/ndi_out               -> {"cmd": "start", "items": [{name, url, hold}], "fade": s, "size": "1080p", "fps": 30,
+                                      "ndi": true, "display": "<display id>" | null, "audio": false, "audio_ref": "smpte"}
                                      {"cmd": "load", ...} | next | prev | hold | goto/sync {"idx": N} | fade | stop
+  GET  /api/outputs               -> {"displays": [{id, name, x, y, w, h, primary}]}  this PC's display outputs
+  POST /api/restart               -> exits; run_wolfy_ui.bat starts the server again 3 s later (picks up new code)
 
 URL forms for /api/capture:
   ndi:<source name>     NDI receive (via cyndilib + NDI runtime)
@@ -22,6 +25,7 @@ import socket
 import struct as _struct
 import subprocess
 import sys
+import threading
 import time
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import unquote, urlsplit
@@ -217,17 +221,18 @@ def ndi_sources():
         return []
 
 
-# ---- NDI show output (ndi_send.py): the Show playlist as an NDI source on the network ----
+# ---- Show output (ndi_send.py): the Show playlist out to NDI and/or a display output ----
 NDI_OUT_PORT = 8889                       # ndi_send.py control port (localhost only)
 NDI_OUT_NAME = "WOLFY SHOW"               # shows up on the network as "<THIS-PC> (WOLFY SHOW)"
 NDI_OUT_SIZES = {"720p": (1280, 720), "1080p": (1920, 1080), "4k": (3840, 2160)}
 NDI_OUT_FPS = (24, 25, 30, 50, 60)
 NDI_OUT_LOG = os.path.join(UI_DIR, "preview", "ndi_send.log")   # preview/ is git-ignored
 _ndi_out_proc = None
+_displays = (0.0, [])
 
 
 def _ndi_out_call(obj, timeout=5):
-    """One JSON line to the sender, one JSON line back. Raises OSError when it is not running."""
+    """One JSON line to the output engine, one JSON line back. Raises OSError when it is not running."""
     with socket.create_connection(("127.0.0.1", NDI_OUT_PORT), timeout=timeout) as s:
         s.sendall((json.dumps(obj) + "\n").encode())
         buf = b""
@@ -244,6 +249,21 @@ def _ndi_out_status():
         return _ndi_out_call({"cmd": "status"}, timeout=2)
     except (OSError, ValueError):
         return None
+
+
+def list_displays(fresh=False):
+    """This PC's display outputs (asked from ndi_send.py, which sees them in real pixels). Cached briefly."""
+    global _displays
+    if not fresh and time.time() - _displays[0] < 5:
+        return _displays[1]
+    try:
+        p = subprocess.run([PYTHON, os.path.join(UI_DIR, "ndi_send.py"), "--list-displays"],
+                           capture_output=True, text=True, timeout=20, stdin=subprocess.DEVNULL)
+        found = json.loads(p.stdout.strip().splitlines()[-1])
+    except Exception:
+        found = []
+    _displays = (time.time(), found)
+    return found
 
 
 def _clip_path(url):
@@ -276,15 +296,45 @@ def _ndi_out_log_tail():
         return ""
 
 
-def _ndi_out_spawn(w, h, fps):
+def _ndi_out_args(req):
+    """The engine's command line for a start request, or an error string."""
+    ndi = req.get("ndi", True) is not False
+    rect = None
+    if req.get("display"):
+        disp = next((d for d in list_displays(fresh=True) if d.get("id") == req["display"]), None)
+        if disp is None:
+            return "that display is not connected any more - pick another one"
+        rect = (disp["x"], disp["y"], disp["w"], disp["h"])
+    if not ndi and rect is None:
+        return "nothing to send to - turn on NDI or pick a display"
+    size = str(req.get("size") or "1080p").lower()
+    if size == "display" and rect is not None:
+        w, h = rect[2] - rect[2] % 2, rect[3] - rect[3] % 2
+    else:
+        w, h = NDI_OUT_SIZES.get(size, NDI_OUT_SIZES["1080p"])
+    try:
+        fps = int(req.get("fps") or 30)
+    except (TypeError, ValueError):
+        fps = 30
+    if fps not in NDI_OUT_FPS:
+        fps = 30
+    args = ["--name", NDI_OUT_NAME, "--w", str(w), "--h", str(h), "--fps", str(fps), "--port", str(NDI_OUT_PORT)]
+    if not ndi:
+        args.append("--no-ndi")
+    elif req.get("audio"):
+        args += ["--audio", "--audio-ref", "raw" if req.get("audio_ref") == "raw" else "smpte"]
+    if rect is not None:
+        args.append("--display-rect=" + ",".join(str(v) for v in rect))   # one token: x or y can be negative
+    return args
+
+
+def _ndi_out_spawn(args):
     global _ndi_out_proc
     os.makedirs(os.path.dirname(NDI_OUT_LOG), exist_ok=True)
     for attempt in range(2):
         with open(NDI_OUT_LOG, "w", encoding="utf-8") as logf:
-            _ndi_out_proc = subprocess.Popen(
-                [PYTHON, "-u", os.path.join(UI_DIR, "ndi_send.py"), "--name", NDI_OUT_NAME,
-                 "--w", str(w), "--h", str(h), "--fps", str(fps), "--port", str(NDI_OUT_PORT)],
-                stdout=logf, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
+            _ndi_out_proc = subprocess.Popen([PYTHON, "-u", os.path.join(UI_DIR, "ndi_send.py")] + args,
+                                             stdout=logf, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
         deadline = time.time() + 20
         while time.time() < deadline:
             if _ndi_out_status():
@@ -294,11 +344,11 @@ def _ndi_out_spawn(w, h, fps):
             time.sleep(0.25)
         if _ndi_out_proc.poll() is None:
             _ndi_out_proc.kill()
-            return "NDI sender did not come up: " + (_ndi_out_log_tail() or "no output")
+            return "the output engine did not come up: " + (_ndi_out_log_tail() or "no output")
         if _ndi_out_proc.returncode != 9:
             break
         time.sleep(1.5)                   # port still held by the one we just stopped; once more
-    return "NDI sender exited: " + (_ndi_out_log_tail() or "code %s" % _ndi_out_proc.returncode)
+    return "the output engine exited: " + (_ndi_out_log_tail() or "code %s" % _ndi_out_proc.returncode)
 
 
 def ndi_out(req):
@@ -317,16 +367,12 @@ def ndi_out(req):
         items = _ndi_out_items(req)
         if not items:
             return {"error": "playlist is empty (or its clips are gone) - add loops first"}
-        w, h = NDI_OUT_SIZES.get(str(req.get("size") or "1080p").lower(), NDI_OUT_SIZES["1080p"])
-        try:
-            fps = int(req.get("fps") or 30)
-        except (TypeError, ValueError):
-            fps = 30
-        if fps not in NDI_OUT_FPS:
-            fps = 30
+        args = _ndi_out_args(req)
+        if isinstance(args, str):
+            return {"error": args}
         fresh = st is None
-        if st and (st.get("w"), st.get("h"), st.get("fps")) != (w, h, fps):
-            try:                          # new size or rate: the NDI stream has to be rebuilt
+        if st and st.get("args") != args:
+            try:                          # different outputs, size or rate: the engine has to be rebuilt
                 _ndi_out_call({"cmd": "stop"})
             except (OSError, ValueError):
                 pass
@@ -335,7 +381,7 @@ def ndi_out(req):
                 time.sleep(0.2)
             fresh = True
         if fresh:
-            err = _ndi_out_spawn(w, h, fps)
+            err = _ndi_out_spawn(args)
             if err:
                 return {"error": err}
         load = {"cmd": "load", "items": items, "fade": req.get("fade", 1.5)}
@@ -387,6 +433,8 @@ class Handler(SimpleHTTPRequestHandler):
             return self._json({"sources": get_preview_list()})
         if self.path.startswith("/api/ndi_out"):
             return self._json(ndi_out({"cmd": "status"}))
+        if self.path.startswith("/api/outputs"):
+            return self._json({"displays": list_displays()})
         return super().do_GET()
 
     def do_POST(self):
@@ -404,6 +452,13 @@ class Handler(SimpleHTTPRequestHandler):
                 return self._json({"ok": True, "ips": set_ndi_ips(str(req.get("ips", "")).strip())})
             except Exception as e:
                 return self._json({"error": str(e)}, 400)
+        if self.path.startswith("/api/restart"):
+            # JSON only: a plain form post from some other web page cannot trigger this
+            if "application/json" not in (self.headers.get("Content-Type") or ""):
+                return self._json({"error": "send application/json"}, 400)
+            self._json({"ok": True, "restarting": True})
+            threading.Timer(0.3, lambda: os._exit(3)).start()   # the .bat loop brings it back up
+            return
         if self.path.startswith("/api/ndi_out"):
             try:
                 n = int(self.headers.get("Content-Length", 0))
