@@ -25,6 +25,7 @@ wolfy_ui/
   server.py         static server + capture API (NDI / RTSP / RTMP / SRT, push listeners)
   ndi_capture.py    NDI → mp4 capture (cyndilib)
   ndi_preview.py    NDI monitor daemon → live thumbnails
+  ndi_send.py       NDI show output: the Show playlist as the source "WOLFY SHOW" (cyndilib + ffmpeg)
   bin/ffmpeg.exe    (not tracked — download the gyan.dev essentials build)
 ComfyUI/user/default/workflows/   graph-UI versions of the pipelines
 ```

@@ -4,6 +4,9 @@ Serves the install root on 127.0.0.1:8888 (UI at /wolfy_ui/, gallery at /ComfyUI
 and adds:
   GET  /api/ndi_sources           -> {"sources": [names]}
   POST /api/capture               -> {"url": "...", "seconds": N} => {"ok": true, "filename": "cap_*.mp4"} | {"error": "..."}
+  GET  /api/ndi_out               -> NDI show output status ({"running": false} when off)
+  POST /api/ndi_out               -> {"cmd": "start", "items": [{name, url, hold}], "fade": s, "size": "1080p", "fps": 30}
+                                     {"cmd": "load", ...} | next | prev | hold | goto/sync {"idx": N} | fade | stop
 
 URL forms for /api/capture:
   ndi:<source name>     NDI receive (via cyndilib + NDI runtime)
@@ -21,6 +24,7 @@ import subprocess
 import sys
 import time
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import unquote, urlsplit
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # install root
 UI_DIR = os.path.join(ROOT, "wolfy_ui")
@@ -213,6 +217,142 @@ def ndi_sources():
         return []
 
 
+# ---- NDI show output (ndi_send.py): the Show playlist as an NDI source on the network ----
+NDI_OUT_PORT = 8889                       # ndi_send.py control port (localhost only)
+NDI_OUT_NAME = "WOLFY SHOW"               # shows up on the network as "<THIS-PC> (WOLFY SHOW)"
+NDI_OUT_SIZES = {"720p": (1280, 720), "1080p": (1920, 1080), "4k": (3840, 2160)}
+NDI_OUT_FPS = (24, 25, 30, 50, 60)
+NDI_OUT_LOG = os.path.join(UI_DIR, "preview", "ndi_send.log")   # preview/ is git-ignored
+_ndi_out_proc = None
+
+
+def _ndi_out_call(obj, timeout=5):
+    """One JSON line to the sender, one JSON line back. Raises OSError when it is not running."""
+    with socket.create_connection(("127.0.0.1", NDI_OUT_PORT), timeout=timeout) as s:
+        s.sendall((json.dumps(obj) + "\n").encode())
+        buf = b""
+        while not buf.endswith(b"\n"):
+            chunk = s.recv(65536)
+            if not chunk:
+                break
+            buf += chunk
+    return json.loads(buf or b"{}")
+
+
+def _ndi_out_status():
+    try:
+        return _ndi_out_call({"cmd": "status"}, timeout=2)
+    except (OSError, ValueError):
+        return None
+
+
+def _clip_path(url):
+    """Map a studio clip URL (/ComfyUI/output/wolfy/x.mp4) to a file inside the install root."""
+    rel = unquote(urlsplit(str(url)).path).lstrip("/\\")
+    full = os.path.realpath(os.path.join(ROOT, rel))
+    root = os.path.realpath(ROOT)
+    if os.path.commonpath([full, root]) != root or not os.path.isfile(full):
+        return None
+    return full
+
+
+def _ndi_out_items(req):
+    items = []
+    for it in req.get("items") or []:
+        if not isinstance(it, dict):
+            continue
+        path = _clip_path(it.get("url") or "")
+        if path:
+            items.append({"name": str(it.get("name") or os.path.basename(path)),
+                          "path": path, "hold": it.get("hold") or 20})
+    return items
+
+
+def _ndi_out_log_tail():
+    try:
+        with open(NDI_OUT_LOG, encoding="utf-8", errors="replace") as f:
+            return " | ".join(l.strip() for l in f.read().splitlines()[-3:] if l.strip())
+    except OSError:
+        return ""
+
+
+def _ndi_out_spawn(w, h, fps):
+    global _ndi_out_proc
+    os.makedirs(os.path.dirname(NDI_OUT_LOG), exist_ok=True)
+    for attempt in range(2):
+        with open(NDI_OUT_LOG, "w", encoding="utf-8") as logf:
+            _ndi_out_proc = subprocess.Popen(
+                [PYTHON, "-u", os.path.join(UI_DIR, "ndi_send.py"), "--name", NDI_OUT_NAME,
+                 "--w", str(w), "--h", str(h), "--fps", str(fps), "--port", str(NDI_OUT_PORT)],
+                stdout=logf, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
+        deadline = time.time() + 20
+        while time.time() < deadline:
+            if _ndi_out_status():
+                return None
+            if _ndi_out_proc.poll() is not None:
+                break
+            time.sleep(0.25)
+        if _ndi_out_proc.poll() is None:
+            _ndi_out_proc.kill()
+            return "NDI sender did not come up: " + (_ndi_out_log_tail() or "no output")
+        if _ndi_out_proc.returncode != 9:
+            break
+        time.sleep(1.5)                   # port still held by the one we just stopped; once more
+    return "NDI sender exited: " + (_ndi_out_log_tail() or "code %s" % _ndi_out_proc.returncode)
+
+
+def ndi_out(req):
+    cmd = str(req.get("cmd") or "status")
+    st = _ndi_out_status()
+    if cmd == "status":
+        return st or {"ok": True, "running": False}
+    if cmd == "stop":
+        if st:
+            try:
+                _ndi_out_call({"cmd": "stop"})
+            except (OSError, ValueError):
+                pass
+        return {"ok": True, "running": False}
+    if cmd == "start":
+        items = _ndi_out_items(req)
+        if not items:
+            return {"error": "playlist is empty (or its clips are gone) - add loops first"}
+        w, h = NDI_OUT_SIZES.get(str(req.get("size") or "1080p").lower(), NDI_OUT_SIZES["1080p"])
+        try:
+            fps = int(req.get("fps") or 30)
+        except (TypeError, ValueError):
+            fps = 30
+        if fps not in NDI_OUT_FPS:
+            fps = 30
+        fresh = st is None
+        if st and (st.get("w"), st.get("h"), st.get("fps")) != (w, h, fps):
+            try:                          # new size or rate: the NDI stream has to be rebuilt
+                _ndi_out_call({"cmd": "stop"})
+            except (OSError, ValueError):
+                pass
+            deadline = time.time() + 6
+            while time.time() < deadline and _ndi_out_status():
+                time.sleep(0.2)
+            fresh = True
+        if fresh:
+            err = _ndi_out_spawn(w, h, fps)
+            if err:
+                return {"error": err}
+        load = {"cmd": "load", "items": items, "fade": req.get("fade", 1.5)}
+        if fresh:
+            load["play"] = 0
+        return _ndi_out_call(load)
+    if st is None:
+        return {"ok": True, "running": False}
+    if cmd == "load":
+        return _ndi_out_call({"cmd": "load", "items": _ndi_out_items(req), "fade": req.get("fade", 1.5)})
+    fwd = {"cmd": cmd}
+    for k in ("idx", "held", "fade"):
+        if req.get(k) is not None:
+            fwd[k] = req[k]
+    return _ndi_out_call(fwd)
+
+
 class Handler(SimpleHTTPRequestHandler):
     def __init__(self, *a, **kw):
         super().__init__(*a, directory=ROOT, **kw)
@@ -245,6 +385,8 @@ class Handler(SimpleHTTPRequestHandler):
             return self._json({"ips": get_ndi_ips()})
         if self.path.startswith("/api/ndi_previews"):
             return self._json({"sources": get_preview_list()})
+        if self.path.startswith("/api/ndi_out"):
+            return self._json(ndi_out({"cmd": "status"}))
         return super().do_GET()
 
     def do_POST(self):
@@ -262,6 +404,13 @@ class Handler(SimpleHTTPRequestHandler):
                 return self._json({"ok": True, "ips": set_ndi_ips(str(req.get("ips", "")).strip())})
             except Exception as e:
                 return self._json({"error": str(e)}, 400)
+        if self.path.startswith("/api/ndi_out"):
+            try:
+                n = int(self.headers.get("Content-Length", 0))
+                res = ndi_out(json.loads(self.rfile.read(n) or "{}"))
+            except Exception as e:
+                res = {"error": str(e)}
+            return self._json(res, 400 if res.get("error") else 200)
         if self.path.startswith("/api/resolume"):
             try:
                 n = int(self.headers.get("Content-Length", 0))
@@ -280,9 +429,15 @@ class Handler(SimpleHTTPRequestHandler):
         self.send_error(404)
 
 
+class Server(ThreadingHTTPServer):
+    # On Windows SO_REUSEADDR lets a second copy bind the same port, so two servers ran side by side
+    # and the "already in use" exit below never fired. Without it the port is a real single-instance lock.
+    allow_reuse_address = os.name != "nt"
+
+
 if __name__ == "__main__":
     try:
-        srv = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
+        srv = Server(("127.0.0.1", PORT), Handler)
     except OSError:
         print("port %d already in use — another Wolfy UI server is running, exiting." % PORT, flush=True)
         sys.exit(9)
