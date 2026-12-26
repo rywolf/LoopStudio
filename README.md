@@ -25,10 +25,15 @@ wolfy_ui/
   server.py         static server + capture API (NDI / RTSP / RTMP / SRT, push listeners)
   ndi_capture.py    NDI → mp4 capture (cyndilib)
   ndi_preview.py    NDI monitor daemon → live thumbnails
-  ndi_send.py       show output engine: the Show playlist out to NDI ("WOLFY SHOW", with audio) and/or a display output
+  ndi_send.py       show output engine: the Show playlist out to NDI ("WOLFY SHOW", with audio), a display output, a DeckLink
   bin/ffmpeg.exe    (not tracked — download the gyan.dev essentials build)
 ComfyUI/user/default/workflows/   graph-UI versions of the pipelines
 ```
+
+## DeckLink output
+
+Needs Blackmagic Desktop Video (the driver) and the `comtypes` package in the embedded Python:
+`python_embeded\python.exe -m pip install comtypes`, or the Install button in the Show tab's Output block.
 
 ## Not in this repo
 

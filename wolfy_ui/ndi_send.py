@@ -5,12 +5,15 @@ fixed canvas), crossfaded into the next one, and sent to any mix of outputs:
 
   * NDI      - the source "WOLFY SHOW" on the network (cyndilib), with the clips' audio if asked
   * Display  - a borderless full-screen window on one graphics-card output (Windows, plain GDI)
+  * DeckLink - a Blackmagic DeckLink / UltraStudio output (Windows, Desktop Video driver + comtypes)
 
 No browser window is needed; the studio's Show tab drives it through server.py (/api/ndi_out).
 
   python ndi_send.py [--name "WOLFY SHOW"] [--w 1920 --h 1080 --fps 30] [--port 8889]
-                     [--no-ndi] [--audio] [--audio-ref smpte|raw] [--display-rect X,Y,W,H]
+                     [--no-ndi] [--audio] [--audio-ref smpte|raw] [--display-rect=X,Y,W,H]
+                     [--decklink="DeckLink Mini Monitor 4K"]
   python ndi_send.py --list-displays        -> JSON list of this PC's display outputs
+  python ndi_send.py --list-decklink        -> JSON {"devices": [{name, modes}], "error": ""}
 
 Control: one JSON object per line over TCP on 127.0.0.1:<port>, one JSON line back
 (always the current status):
@@ -298,6 +301,217 @@ class DisplayWindow:
                 "picture_ok": self.probe_ok, "error": self.error}
 
 
+# ---------------------------------------------------------------- DeckLink outputs (Windows)
+NEEDS_COMTYPES = "needs-comtypes"        # list_decklink() error code the studio turns into an Install button
+
+
+def _decklink_api():
+    """Blackmagic's DeckLink API as a comtypes module. Raises RuntimeError with a plain reason."""
+    if not IS_WIN:
+        raise RuntimeError("DeckLink output needs Windows")
+    sys.coinit_flags = 0                 # multi-threaded COM, before comtypes initialises it
+    try:
+        import comtypes.client
+    except ImportError:
+        raise RuntimeError(NEEDS_COMTYPES)
+    # the type library ships inside the Desktop Video driver's DLL
+    tried = []
+    for base in (os.environ.get("ProgramFiles"), os.environ.get("ProgramW6432"), r"C:\Program Files"):
+        if not base:
+            continue
+        dll = os.path.join(base, "Blackmagic Design", "Blackmagic Desktop Video", "DeckLinkAPI64.dll")
+        if dll in tried:
+            continue
+        tried.append(dll)
+        if os.path.exists(dll):
+            try:
+                return comtypes.client.GetModule(dll)
+            except Exception as e:
+                raise RuntimeError("could not read the DeckLink API (%s)" % e)
+    # not in the usual place: look the type library up in the registry
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CLASSES_ROOT, "TypeLib") as root:
+            for i in range(winreg.QueryInfoKey(root)[0]):
+                libid = winreg.EnumKey(root, i)
+                try:
+                    with winreg.OpenKey(root, libid) as lib:
+                        for j in range(winreg.QueryInfoKey(lib)[0]):
+                            ver = winreg.EnumKey(lib, j)
+                            if "decklink" in str(winreg.QueryValue(lib, ver)).lower():
+                                major, _, minor = ver.partition(".")
+                                return comtypes.client.GetModule((libid, int(major, 16), int(minor or "0", 16)))
+                except OSError:
+                    continue
+    except Exception:
+        pass
+    raise RuntimeError("Blackmagic Desktop Video is not installed on this PC")
+
+
+def _decklink_outputs(api):
+    """[(name, IDeckLinkOutput)] for every attached device that can play out."""
+    import comtypes.client
+    found, seen = [], {}
+    it = comtypes.client.CreateObject(api.CDeckLinkIterator, interface=api.IDeckLinkIterator)
+    while True:
+        try:
+            dev = it.Next()
+        except Exception:
+            break
+        if not dev:
+            break
+        try:
+            name = str(dev.GetDisplayName())
+            out = dev.QueryInterface(api.IDeckLinkOutput)
+        except Exception:
+            continue                         # capture-only device
+        seen[name] = seen.get(name, 0) + 1
+        if seen[name] > 1:
+            name = "%s (%d)" % (name, seen[name])
+        found.append((name, out))
+    return found
+
+
+def _decklink_modes(api, out):
+    """Progressive modes of an output: [(mode id, w, h, frames per second, name)]."""
+    prog = getattr(api, "bmdProgressiveFrame", 0x70726F67)
+    modes = []
+    it = out.GetDisplayModeIterator()
+    while True:
+        try:
+            m = it.Next()
+        except Exception:
+            break
+        if not m:
+            break
+        try:
+            if m.GetFieldDominance() != prog:
+                continue
+            dur, scale = m.GetFrameRate()
+            modes.append((m.GetDisplayMode(), int(m.GetWidth()), int(m.GetHeight()), scale / float(dur),
+                          str(m.GetName())))
+        except Exception:
+            continue
+    return modes
+
+
+def list_decklink():
+    """{"devices": [{"name", "modes": ["1920x1080@30", ...]}], "error": ""} for this PC."""
+    try:
+        api = _decklink_api()
+        devices = []
+        for name, out in _decklink_outputs(api):
+            modes = sorted({"%dx%d@%s" % (w, h, ("%.2f" % fps).rstrip("0").rstrip("."))
+                            for _id, w, h, fps, _n in _decklink_modes(api, out)})
+            devices.append({"name": name, "modes": modes})
+        return {"devices": devices, "error": ""}
+    except Exception as e:
+        return {"devices": [], "error": str(e)}
+
+
+class DeckLinkOut:
+    """Plays the picture out of one DeckLink output. All the COM work stays on its own thread; the
+    player only hands over the newest frame, so a slow or missing card can never stall the other outputs."""
+
+    def __init__(self, name, w, h, fps, pix):
+        self.name, self.w, self.h, self.fps, self.pix = name, w, h, fps, pix
+        self.error = ""
+        self.mode = ""
+        self.frames = 0
+        self.closed = False
+        self._stop = False
+        self._seq = 0
+        self._buf = np.zeros(w * h * (4 if pix == "bgr0" else 2), dtype=np.uint8)
+        self._cv = threading.Condition()
+        self._ready = threading.Event()
+        self._thread = threading.Thread(target=self._run, daemon=True)
+        self._thread.start()
+        self._ready.wait(20)
+        if not self._ready.is_set():
+            self.error = "DeckLink did not answer"
+
+    def show(self, frame):
+        if self.closed:
+            return
+        with self._cv:
+            np.copyto(self._buf, frame)          # the player reuses its buffers; keep our own copy
+            self._seq += 1
+            self._cv.notify()
+
+    def _run(self):
+        out = None
+        try:
+            import ctypes
+            api = _decklink_api()
+            import comtypes
+            try:
+                comtypes.CoInitializeEx(0)       # this thread, multi-threaded
+            except Exception:
+                pass
+            outs = _decklink_outputs(api)
+            out = next((o for n, o in outs if n == self.name), None)
+            if out is None:
+                raise RuntimeError("DeckLink %r is not attached (found: %s)"
+                                   % (self.name, ", ".join(n for n, _ in outs) or "none"))
+            modes = [m for m in _decklink_modes(api, out) if (m[1], m[2]) == (self.w, self.h)]
+            best = min(modes, key=lambda m: abs(m[3] - self.fps), default=None)
+            if best is None or abs(best[3] - self.fps) > 0.1:
+                raise RuntimeError("this DeckLink has no %dx%d @ %d mode - pick another size or frame rate"
+                                   % (self.w, self.h, self.fps))
+            self.mode = best[4]
+            if self.pix == "bgr0":
+                fmt, row = getattr(api, "bmdFormat8BitBGRA", 0x42475241), self.w * 4
+            else:
+                fmt, row = getattr(api, "bmdFormat8BitYUV", 0x32767579), self.w * 2
+            out.EnableVideoOutput(best[0], getattr(api, "bmdVideoOutputFlagDefault", 0))
+            frame = out.CreateVideoFrame(self.w, self.h, row, fmt, getattr(api, "bmdFrameFlagDefault", 0))
+            # newer drivers moved the pixel pointer onto a separate buffer interface
+            vbuf, write = None, getattr(api, "bmdBufferAccessWrite", 2)
+            if not hasattr(frame, "GetBytes"):
+                vbuf = frame.QueryInterface(api.IDeckLinkVideoBuffer)
+            n = self._buf.size
+            self._ready.set()
+            last = 0
+            while not self._stop:
+                with self._cv:
+                    if self._seq == last:
+                        self._cv.wait(0.5)
+                    if self._seq == last:
+                        continue
+                    last = self._seq
+                    if vbuf is not None:
+                        vbuf.StartAccess(write)
+                        ptr = vbuf.GetBytes()
+                    else:
+                        ptr = frame.GetBytes()
+                    ctypes.memmove(getattr(ptr, "value", ptr), self._buf.ctypes.data, n)
+                    if vbuf is not None:
+                        vbuf.EndAccess(write)
+                out.DisplayVideoFrameSync(frame)
+                self.frames += 1
+        except Exception as e:
+            msg = str(e)
+            self.error = ("DeckLink output: " + msg) if "DeckLink" not in msg else msg
+            log(self.error)
+        try:
+            if out is not None:
+                out.DisableVideoOutput()
+        except Exception:
+            pass
+        self.closed = True
+        self._ready.set()
+
+    def close(self):
+        self._stop = True
+        with self._cv:
+            self._cv.notify()
+        self._thread.join(3)
+
+    def status(self):
+        return {"name": self.name, "mode": self.mode, "open": not self.closed, "frames": self.frames,
+                "error": self.error}
+
+
 # ---------------------------------------------------------------- clips
 _probe_cache = {}
 
@@ -498,8 +712,8 @@ class Clip:
 
 # ---------------------------------------------------------------- the player
 class Player:
-    def __init__(self, sender, w, h, fps, name, pix, audio, display, argv):
-        self.sender, self.display = sender, display
+    def __init__(self, sender, w, h, fps, name, pix, audio, display, decklink, argv):
+        self.sender, self.display, self.decklink = sender, display, decklink
         self.w, self.h, self.fps, self.name, self.pix, self.audio = w, h, fps, name, pix, audio
         self.argv = argv
         n = w * h * (4 if pix == "bgr0" else 2)
@@ -551,6 +765,7 @@ class Player:
                 "ndi": self.sender is not None, "audio": self.audio,
                 "clip_audio": self.cur.has_audio if (self.audio and self.cur is not None) else None,
                 "display": self.display.status() if self.display is not None else None,
+                "decklink": self.decklink.status() if self.decklink is not None else None,
                 "w": self.w, "h": self.h, "fps": self.fps, "fade": self.fade,
                 "idx": self.idx, "total": len(self.items), "name": it.get("name", ""),
                 "held": self.held, "connections": self.conns, "error": self.error,
@@ -725,6 +940,8 @@ class Player:
             pic, snd = self.compose(now)
             if self.display is not None:
                 self.display.show(pic, now)
+            if self.decklink is not None:
+                self.decklink.show(pic)
             if self.sender is not None:
                 if self.audio:
                     self.sender.write_audio(snd)
@@ -740,8 +957,11 @@ class Player:
                         self.conns = int(self.sender.get_num_connections(0))
                     except Exception:
                         pass
-                if self.display is not None and self.display.closed and self.sender is None:
-                    log("display window closed and no other output is on: stopping")
+                live = [self.sender is not None,
+                        self.display is not None and not self.display.closed,
+                        self.decklink is not None and not self.decklink.closed]
+                if not any(live):
+                    log("no output is left open: stopping")
                     self.running = False
             # without NDI's own clock (display only), this is what keeps time
             nxt += dt
@@ -753,6 +973,8 @@ class Player:
         self.blackout()
         if self.display is not None:
             self.display.close()
+        if self.decklink is not None:
+            self.decklink.close()
 
 
 class Ctl(socketserver.StreamRequestHandler):
@@ -785,11 +1007,16 @@ def main():
     ap.add_argument("--audio-ref", default="smpte", choices=["smpte", "raw"],
                     help="smpte: full scale goes out 20 dB up, as the NDI spec has it; raw: samples as they are")
     ap.add_argument("--display-rect", default="", help="X,Y,W,H of the monitor to fill (real pixels)")
+    ap.add_argument("--decklink", default="", help="name of the DeckLink output to play out of")
     ap.add_argument("--list-displays", action="store_true")
+    ap.add_argument("--list-decklink", action="store_true")
     ap.add_argument("--pix", default="auto", choices=["auto", "uyvy422", "bgr0"], help=argparse.SUPPRESS)
     a = ap.parse_args()
     if a.list_displays:
         print(json.dumps(list_displays()))
+        return
+    if a.list_decklink:
+        print(json.dumps(list_decklink()))
         return
     w, h = a.w - a.w % 2, a.h - a.h % 2
     fps = a.fps if a.fps > 0 and RATE % a.fps == 0 else 30
@@ -801,8 +1028,8 @@ def main():
         except (ValueError, AssertionError):
             log("bad --display-rect %r" % a.display_rect)
             sys.exit(2)
-    if a.no_ndi and rect is None:
-        log("nothing to send to: NDI is off and no display was given")
+    if a.no_ndi and rect is None and not a.decklink:
+        log("nothing to send to: NDI is off and no display or DeckLink was given")
         sys.exit(2)
     if rect is not None and not IS_WIN:
         log("display output needs Windows")
@@ -823,8 +1050,13 @@ def main():
         display = DisplayWindow(rect, w, h)
         if display.error:
             log(display.error)
-            if a.no_ndi:
+            if a.no_ndi and not a.decklink:
                 sys.exit(3)
+    decklink = None
+    if a.decklink:
+        decklink = DeckLinkOut(a.decklink, w, h, fps, pix)
+        if decklink.error and a.no_ndi and (display is None or display.error):
+            sys.exit(3)                              # the reason is already in the log
 
     sender = None
     if not a.no_ndi:
@@ -851,11 +1083,13 @@ def main():
             af.set_max_num_samples(RATE // fps)
             sender.set_audio_frame(af)
 
-    player = Player(sender, w, h, fps, a.name, pix, bool(a.audio and sender is not None), display, sys.argv[1:])
+    player = Player(sender, w, h, fps, a.name, pix, bool(a.audio and sender is not None), display, decklink,
+                    sys.argv[1:])
     ctl.player = player
     threading.Thread(target=ctl.serve_forever, daemon=True).start()
     outs = (["NDI %r%s" % (a.name, " + audio" if player.audio else "")] if sender is not None else []) + \
-           (["display %s" % (rect,)] if display is not None else [])
+           (["display %s" % (rect,)] if display is not None else []) + \
+           (["DeckLink %r %s" % (a.decklink, decklink.mode or "(not open)")] if decklink is not None else [])
     log("output up: %s, %dx%d @ %d fps, control on 127.0.0.1:%d" % (" + ".join(outs), w, h, fps, a.port))
     try:
         if sender is not None:

@@ -451,6 +451,7 @@
         <div class="chips">
           <div class="chip" id="outNdiChip" onclick="toggleOutTarget('ndi')" title="send to the network as the NDI source WOLFY SHOW">📡 NDI</div>
           <div class="chip" id="outDispChip" onclick="toggleOutTarget('display')" title="fill one of this PC's display outputs">🖥 Display</div>
+          <div class="chip" id="outDeckChip" onclick="toggleOutTarget('decklink')" title="play out of a Blackmagic DeckLink or UltraStudio output">🎛 DeckLink</div>
           <div class="chip" id="outAudioChip" onclick="toggleOutTarget('audio')" title="send the clips' sound with the NDI picture">🔊 Audio</div>
         </div>
         <div class="samp" id="outDispRow" style="display:none;margin-top:8px">
@@ -458,6 +459,18 @@
             <select id="outDispSel" onchange="outDisplayPicked()" title="which graphics-card output to fill"></select>
             <div class="chip" style="flex:0" onclick="loadOutputs(true)" title="look for displays again">↻</div>
           </div>
+        </div>
+        <div class="samp" id="outDeckRow" style="display:none;margin-top:8px">
+          <div style="display:flex;gap:6px">
+            <select id="outDeckSel" onchange="outDeckPicked()" title="which DeckLink output to play out of"></select>
+            <div class="chip" style="flex:0" onclick="loadOutputs(true)" title="look for DeckLink devices again">↻</div>
+          </div>
+          <p id="outDeckNote" style="font-size:11px;color:var(--gold);margin-top:6px;display:none"></p>
+        </div>
+        <div id="outDeckInstall" style="display:none;margin-top:8px">
+          <p style="font-size:11px;color:var(--dim);margin-bottom:6px">DeckLink control needs one small Python package
+            (comtypes, from PyPI) in the Studio's embedded Python.</p>
+          <div class="chips"><div class="chip" id="outDeckInstallChip" onclick="installDeckLink()">⬇ Install DeckLink support</div></div>
         </div>
         <div class="row2" style="margin-top:10px">
           <div><h3>Size</h3><div class="chips" id="ndiSizes"></div></div>
@@ -473,7 +486,8 @@
           Plays this playlist straight out of this PC, with the same holds and crossfade, letterboxed to the
           size above. <b style="color:var(--txt)">NDI</b> is the source WOLFY SHOW on the network.
           <b style="color:var(--txt)">Display</b> fills one graphics-card output (double-click that screen to
-          close it). No player window needed: Prev / Hold / Next drive it directly. If the player window is
+          close it). <b style="color:var(--txt)">DeckLink</b> plays out of a Blackmagic card at 720p, 1080p or
+          4K. No player window needed: Prev / Hold / Next drive it directly. If the player window is
           also running, the output follows it.
         </p>
 
@@ -1212,15 +1226,17 @@ const NDI_RATES = [ {name:"24", v:24}, {name:"30", v:30}, {name:"60", v:60} ];
 const OUT_LEVELS = [ {name:"NDI standard", v:"smpte", d:"full scale goes out 20 dB up, as NDI's own tools and hardware converters expect"},
                      {name:"−20 dB", v:"raw", d:"for receivers that treat 1.0 as full scale and hear the standard level too hot"} ];
 var ndiOut = { running: false }, ndiBusy = false, ndiDrove = false;
-var outCfg = { ndi: true, display: false, displayId: "", audio: false }, outDisplays = null, outSynced = false;
+var outCfg = { ndi: true, display: false, displayId: "", decklink: false, deckName: "", audio: false };
+var outDisplays = null, outDeck = { devices: [], error: "" }, outSynced = false;
 sel.ndiSize = 1; sel.ndiRate = 1; sel.outLevel = 0;
 try {
   const o = JSON.parse(localStorage.getItem("wolfy_ndi_out") || "{}");
   if (NDI_SIZES[o.size]) sel.ndiSize = +o.size;
   if (NDI_RATES[o.rate]) sel.ndiRate = +o.rate;
   if (OUT_LEVELS[o.level]) sel.outLevel = +o.level;
-  for (const k of ["ndi", "display", "audio"]) if (typeof o[k] === "boolean") outCfg[k] = o[k];
+  for (const k of ["ndi", "display", "decklink", "audio"]) if (typeof o[k] === "boolean") outCfg[k] = o[k];
   if (typeof o.displayId === "string") outCfg.displayId = o.displayId;
+  if (typeof o.deckName === "string") outCfg.deckName = o.deckName;
 } catch {}
 function saveOutCfg() {
   try { localStorage.setItem("wolfy_ndi_out", JSON.stringify({ size: sel.ndiSize, rate: sel.ndiRate,
@@ -1238,6 +1254,7 @@ function ndiPayload() {
   return { items: PL.items.map(it => ({ name: it.name, url: it.url, hold: it.hold })), fade: FADES[sel.fade].v,
            size: NDI_SIZES[sel.ndiSize].v, fps: NDI_RATES[sel.ndiRate].v,
            ndi: outCfg.ndi, display: outCfg.display ? outCfg.displayId : null,
+           decklink: outCfg.decklink ? outCfg.deckName : null,
            audio: outCfg.audio && outCfg.ndi, audio_ref: OUT_LEVELS[sel.outLevel].v };
 }
 function ndiSend(body) {                       // fire-and-forget transport / sync messages
@@ -1248,14 +1265,17 @@ function ndiPushPlaylist() { ndiSend({ cmd: "load", ...ndiPayload() }); }
 async function ndiStart() {
   if (ndiBusy) return;
   if (!PL.items.length) return toast("Playlist is empty. Add loops from the gallery first.");
-  if (!outCfg.ndi && !outCfg.display) return toast("Pick where to send it first: NDI, Display, or both.");
+  if (!outCfg.ndi && !outCfg.display && !outCfg.decklink) return toast("Pick where to send it first: NDI, Display or DeckLink.");
   if (outCfg.display && !outCfg.displayId) return toast("Pick which display to fill first.");
+  if (outCfg.decklink && !outCfg.deckName) return toast("Pick which DeckLink output to use first.");
   ndiBusy = true; renderNdiOut();
   try {
     ndiOut = await ndiApi({ cmd: "start", ...ndiPayload() });
-    const to = [ndiOut.ndi ? "NDI “" + ndiOut.source + "”" : "", ndiOut.display ? "the display" : ""].filter(Boolean);
+    const to = [ndiOut.ndi ? "NDI “" + ndiOut.source + "”" : "", ndiOut.display ? "the display" : "",
+                ndiOut.decklink ? "DeckLink" : ""].filter(Boolean);
     toast("▶ Output on air: " + to.join(" + "));
     if (ndiOut.display && ndiOut.display.error) toast("⚠ Display output: " + ndiOut.display.error);
+    if (ndiOut.decklink && ndiOut.decklink.error) toast("⚠ " + ndiOut.decklink.error);
   } catch (e) { toast("⚠ Output: " + e.message); }
   ndiBusy = false; renderNdiOut();
 }
@@ -1279,9 +1299,22 @@ function toggleOutTarget(k) {
     if (!outCfg.displayId && outDisplays && outDisplays.length)   // first pick: a screen that is not the main one
       outCfg.displayId = (outDisplays.find(d => !d.primary) || outDisplays[0]).id;
   }
+  if (k === "decklink" && !outCfg.decklink) {
+    if (outDeck.error === "needs-comtypes") {
+      document.getElementById("outDeckInstall").style.display = "";
+      return toast("DeckLink support is not installed yet. Use the Install button below.");
+    }
+    if (outDeck.error) return toast("⚠ DeckLink: " + outDeck.error);
+    if (!outDeck.devices.length)
+      return toast("No DeckLink output found. Check the card in Blackmagic Desktop Video Setup, then press ↻.");
+    if (!outDeck.devices.some(d => d.name === outCfg.deckName)) outCfg.deckName = outDeck.devices[0].name;
+  }
   if (k === "audio" && !outCfg.ndi && !outCfg.audio) return toast("Audio goes out with NDI. Turn NDI on first.");
   outCfg[k] = !outCfg[k];
-  if (!outCfg.ndi && !outCfg.display) { outCfg[k] = true; return toast("At least one of NDI or Display has to stay on."); }
+  if (!outCfg.ndi && !outCfg.display && !outCfg.decklink) {
+    outCfg[k] = true;
+    return toast("At least one of NDI, Display or DeckLink has to stay on.");
+  }
   if (!outCfg.display && NDI_SIZES[sel.ndiSize].v === "display") sel.ndiSize = 1;
   outChanged();
 }
@@ -1289,14 +1322,44 @@ function outDisplayPicked() {
   outCfg.displayId = document.getElementById("outDispSel").value;
   outChanged();
 }
+function outDeckPicked() {
+  outCfg.deckName = document.getElementById("outDeckSel").value;
+  outChanged();
+}
 async function loadOutputs(say) {
   try {
-    const j = await (await fetch("/api/outputs", { cache: "no-store" })).json();
+    const j = await (await fetch("/api/outputs" + (say ? "?fresh=1" : ""), { cache: "no-store" })).json();
     outDisplays = j.displays || [];
-  } catch { outDisplays = []; }
+    outDeck = j.decklink || { devices: [], error: "" };
+  } catch { outDisplays = []; outDeck = { devices: [], error: "" }; }
   if (outCfg.displayId && !outDisplays.some(d => d.id === outCfg.displayId)) outCfg.displayId = "";
   renderOutCfg();
-  if (say) toast(outDisplays.length + " display output" + (outDisplays.length === 1 ? "" : "s") + " found");
+  if (say) toast(outDisplays.length + " display output" + (outDisplays.length === 1 ? "" : "s") + ", " +
+    outDeck.devices.length + " DeckLink output" + (outDeck.devices.length === 1 ? "" : "s") + " found");
+}
+async function installDeckLink() {
+  const chip = document.getElementById("outDeckInstallChip");
+  if (chip.dataset.busy) return;
+  chip.dataset.busy = "1"; chip.textContent = "… installing";
+  try {
+    const r = await fetch("/api/decklink_install", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+    const j = await r.json();
+    if (j.error) throw new Error(j.error);
+    outDeck = j.decklink || outDeck;
+    document.getElementById("outDeckInstall").style.display = "none";
+    toast(outDeck.error ? "Installed, but: " + outDeck.error
+      : "DeckLink support installed. " + outDeck.devices.length + " output" + (outDeck.devices.length === 1 ? "" : "s") + " found.");
+  } catch (e) { toast("⚠ " + e.message); }
+  delete chip.dataset.busy; chip.textContent = "⬇ Install DeckLink support";
+  renderOutCfg();
+}
+function outCanvas() {                         // the size the output will really run at, [w, h]
+  const z = NDI_SIZES[sel.ndiSize];
+  if (z.v === "display") {
+    const d = (outDisplays || []).find(x => x.id === outCfg.displayId);
+    return d ? [d.w - d.w % 2, d.h - d.h % 2] : [1920, 1080];
+  }
+  return { "720p": [1280, 720], "1080p": [1920, 1080], "4k": [3840, 2160] }[z.v];
 }
 function ndiChips(elId, items, key, hide) {
   const el = document.getElementById(elId);
@@ -1319,6 +1382,21 @@ function renderOutCfg() {
   document.getElementById("outNdiChip").className = "chip" + (outCfg.ndi ? " sel" : "");
   document.getElementById("outDispChip").className = "chip" + (outCfg.display ? " sel" : "");
   document.getElementById("outAudioChip").className = "chip" + (outCfg.audio && outCfg.ndi ? " sel" : "");
+  document.getElementById("outDeckChip").className = "chip" + (outCfg.decklink ? " sel" : "");
+  document.getElementById("outDeckRow").style.display = outCfg.decklink ? "" : "none";
+  const dk = document.getElementById("outDeckSel");
+  dk.innerHTML = "";
+  outDeck.devices.forEach(d => {
+    const o = document.createElement("option");
+    o.value = d.name; o.textContent = d.name;
+    dk.appendChild(o);
+  });
+  if (outCfg.deckName) dk.value = outCfg.deckName;
+  const note = document.getElementById("outDeckNote"), dev = outDeck.devices.find(d => d.name === outCfg.deckName);
+  const [cw, ch] = outCanvas(), fps = NDI_RATES[sel.ndiRate].v;
+  const fits = !dev || (dev.modes || []).some(m => m.startsWith(cw + "x" + ch + "@") && Math.abs(parseFloat(m.split("@")[1]) - fps) < 0.1);
+  note.style.display = outCfg.decklink && !fits ? "" : "none";
+  note.textContent = fits ? "" : `This card has no ${cw}×${ch} @ ${fps} mode. Pick another size or frame rate.`;
   document.getElementById("outDispRow").style.display = outCfg.display ? "" : "none";
   document.getElementById("outLevelRow").style.display = outCfg.audio && outCfg.ndi ? "" : "none";
   const ds = document.getElementById("outDispSel");
@@ -1341,10 +1419,13 @@ function renderNdiOut() {
   chip.textContent = ndiBusy ? "… working" : on ? "■ Stop output" : "▶ Start output";
   if (on) {
     const dsp = ndiOut.display, n = ndiOut.connections || 0;
-    const bad = ndiOut.error || (dsp && (dsp.error || !dsp.open ? (dsp.error || "display closed") : ""));
+    const dkl = ndiOut.decklink;
+    const bad = ndiOut.error || (dsp && (dsp.error || !dsp.open ? (dsp.error || "display closed") : "")) ||
+      (dkl && (dkl.error || (!dkl.open ? "DeckLink closed" : "")));
     const parts = ["on air"];
     if (ndiOut.ndi !== false) parts.push(`NDI · ${n} receiver${n === 1 ? "" : "s"}`);
     if (dsp) parts.push(dsp.open ? "display" : "display closed");
+    if (dkl) parts.push(dkl.open ? "DeckLink " + (dkl.mode || "") : "DeckLink off");
     parts.push(`${ndiOut.w}×${ndiOut.h} @ ${ndiOut.rate ? Math.round(ndiOut.rate) : ndiOut.fps} fps`);
     if (ndiOut.audio) parts.push(ndiOut.clip_audio === false ? "audio on (this clip is silent)" : "audio");
     dot.style.color = bad ? "var(--err)" : "var(--ok)";
@@ -1379,6 +1460,8 @@ async function pollNdiOut() {
   ndiOut = j;
   if (ndiOut.running && !outSynced) {          // page opened while already on air: show what is really running
     outCfg.ndi = ndiOut.ndi !== false; outCfg.display = !!ndiOut.display; outCfg.audio = !!ndiOut.audio;
+    outCfg.decklink = !!ndiOut.decklink;
+    if (ndiOut.decklink && ndiOut.decklink.name) outCfg.deckName = ndiOut.decklink.name;
     renderOutCfg();
   }
   outSynced = true;

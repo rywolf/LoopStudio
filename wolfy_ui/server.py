@@ -6,9 +6,12 @@ and adds:
   POST /api/capture               -> {"url": "...", "seconds": N} => {"ok": true, "filename": "cap_*.mp4"} | {"error": "..."}
   GET  /api/ndi_out               -> show output status ({"running": false} when off)
   POST /api/ndi_out               -> {"cmd": "start", "items": [{name, url, hold}], "fade": s, "size": "1080p", "fps": 30,
-                                      "ndi": true, "display": "<display id>" | null, "audio": false, "audio_ref": "smpte"}
+                                      "ndi": true, "display": "<display id>" | null, "decklink": "<device name>" | null,
+                                      "audio": false, "audio_ref": "smpte"}
                                      {"cmd": "load", ...} | next | prev | hold | goto/sync {"idx": N} | fade | stop
-  GET  /api/outputs               -> {"displays": [{id, name, x, y, w, h, primary}]}  this PC's display outputs
+  GET  /api/outputs               -> {"displays": [{id, name, x, y, w, h, primary}],     this PC's display outputs
+                                      "decklink": {"devices": [{name, modes}], "error": ""}}  and DeckLink outputs
+  POST /api/decklink_install      -> pip-installs comtypes (the one package DeckLink control needs) into python_embeded
   POST /api/restart               -> exits; run_wolfy_ui.bat starts the server again 3 s later (picks up new code)
 
 URL forms for /api/capture:
@@ -229,6 +232,7 @@ NDI_OUT_FPS = (24, 25, 30, 50, 60)
 NDI_OUT_LOG = os.path.join(UI_DIR, "preview", "ndi_send.log")   # preview/ is git-ignored
 _ndi_out_proc = None
 _displays = (0.0, [])
+_decklink = (0.0, {"devices": [], "error": ""})
 
 
 def _ndi_out_call(obj, timeout=5):
@@ -264,6 +268,35 @@ def list_displays(fresh=False):
         found = []
     _displays = (time.time(), found)
     return found
+
+
+def list_decklink(fresh=False):
+    """DeckLink outputs on this PC: {"devices": [{name, modes}], "error": ""}. Cached briefly."""
+    global _decklink
+    if not fresh and time.time() - _decklink[0] < 5:
+        return _decklink[1]
+    try:
+        p = subprocess.run([PYTHON, os.path.join(UI_DIR, "ndi_send.py"), "--list-decklink"],
+                           capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
+        found = json.loads(p.stdout.strip().splitlines()[-1])
+    except Exception as e:
+        found = {"devices": [], "error": "could not ask for DeckLink devices: %s" % e}
+    _decklink = (time.time(), found)
+    return found
+
+
+def decklink_install():
+    """Install comtypes, the one package DeckLink control needs, into the embedded Python."""
+    try:
+        p = subprocess.run([PYTHON, "-m", "pip", "install", "--disable-pip-version-check",
+                            "--no-warn-script-location", "comtypes"],
+                           capture_output=True, text=True, timeout=300, stdin=subprocess.DEVNULL)
+    except Exception as e:
+        return {"error": "pip did not run: %s" % e}
+    tail = " | ".join(l.strip() for l in ((p.stdout or "") + (p.stderr or "")).splitlines()[-3:] if l.strip())
+    if p.returncode != 0:
+        return {"error": "pip failed: " + tail}
+    return {"ok": True, "log": tail, "decklink": list_decklink(fresh=True)}
 
 
 def _clip_path(url):
@@ -305,8 +338,9 @@ def _ndi_out_args(req):
         if disp is None:
             return "that display is not connected any more - pick another one"
         rect = (disp["x"], disp["y"], disp["w"], disp["h"])
-    if not ndi and rect is None:
-        return "nothing to send to - turn on NDI or pick a display"
+    deck = str(req.get("decklink") or "").strip()
+    if not ndi and rect is None and not deck:
+        return "nothing to send to - turn on NDI, a display or a DeckLink"
     size = str(req.get("size") or "1080p").lower()
     if size == "display" and rect is not None:
         w, h = rect[2] - rect[2] % 2, rect[3] - rect[3] % 2
@@ -325,6 +359,8 @@ def _ndi_out_args(req):
         args += ["--audio", "--audio-ref", "raw" if req.get("audio_ref") == "raw" else "smpte"]
     if rect is not None:
         args.append("--display-rect=" + ",".join(str(v) for v in rect))   # one token: x or y can be negative
+    if deck:
+        args.append("--decklink=" + deck)
     return args
 
 
@@ -434,7 +470,8 @@ class Handler(SimpleHTTPRequestHandler):
         if self.path.startswith("/api/ndi_out"):
             return self._json(ndi_out({"cmd": "status"}))
         if self.path.startswith("/api/outputs"):
-            return self._json({"displays": list_displays()})
+            fresh = "fresh=1" in self.path
+            return self._json({"displays": list_displays(fresh), "decklink": list_decklink(fresh)})
         return super().do_GET()
 
     def do_POST(self):
@@ -459,6 +496,11 @@ class Handler(SimpleHTTPRequestHandler):
             self._json({"ok": True, "restarting": True})
             threading.Timer(0.3, lambda: os._exit(3)).start()   # the .bat loop brings it back up
             return
+        if self.path.startswith("/api/decklink_install"):
+            if "application/json" not in (self.headers.get("Content-Type") or ""):
+                return self._json({"error": "send application/json"}, 400)
+            res = decklink_install()
+            return self._json(res, 400 if res.get("error") else 200)
         if self.path.startswith("/api/ndi_out"):
             try:
                 n = int(self.headers.get("Content-Length", 0))
